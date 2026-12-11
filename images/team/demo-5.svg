@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400"><!-- ডেমো ছবি: আসল ছবি দিলে এই ফাইল মুছে দিতে পারেন -->
+<rect width="400" height="400" fill="#e8e0f0"/>
+<circle cx="200" cy="160" r="72" fill="#4b3a6b" opacity=".85"/>
+<path d="M70 400c0-80 58-140 130-140s130 60 130 140z" fill="#4b3a6b" opacity=".85"/>
+</svg>

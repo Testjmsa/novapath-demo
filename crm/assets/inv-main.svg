@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="24 -2 140 94" width="140" height="94"><!-- NovaPath demo logo: নিজের লোগো দিতে এই ফাইলটা বদলে দিন (একই নামে) -->
+<defs><linearGradient id="g" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#0b5f5a"/><stop offset="1" stop-color="#17a397"/></linearGradient></defs>
+<path d="M39 78V26l64 52V26" fill="none" stroke="url(#g)" stroke-width="17" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M139 0c2 14 6 18 20 20-14 2-18 6-20 20-2-14-6-18-20-20 14-2 18-6 20-20z" fill="#ef7d32"/>
+</svg>

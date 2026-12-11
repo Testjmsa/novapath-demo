@@ -1,0 +1,57 @@
+{
+ "ok": true,
+ "updated": "05/12/2026",
+ "emgs": {
+  "segi": {
+   "checked": null,
+   "status": "error: fetch failed",
+   "url": "https://university.segi.edu.my/international-students/"
+  },
+  "city": {
+   "checked": "05/12/2026",
+   "status": "ok",
+   "url": "https://city.edu.my/admission-scholarships/international-students/",
+   "rm": 3810
+  },
+  "ucsi": {
+   "checked": null,
+   "status": "number not found",
+   "url": "https://www.ucsiuniversity.edu.my/admission-procedure/international/Kuala-lumpur"
+  },
+  "uow": {
+   "rm": 3200,
+   "checked": "05/12/2026",
+   "status": "ok",
+   "url": "https://www.uow.edu.my/study-at-uow-malaysia/international-student/application/"
+  },
+  "cyberjaya": {
+   "rm": 2800,
+   "checked": "05/12/2026",
+   "status": "ok",
+   "url": "https://cyberjaya.edu.my/admission/financial-aid-options/fees-structure-international"
+  },
+  "bac": {
+   "checked": null,
+   "status": "number not found",
+   "url": "https://www.bac.edu.my/bac/applying-for-your-student-visa/"
+  },
+  "lsbf": {
+   "rm": 3000,
+   "checked": "05/12/2026",
+   "status": "ok",
+   "url": "https://lsbf.edu.my/admissions/international-students/"
+  },
+  "klust": {
+   "rm": 3100,
+   "checked": "05/12/2026",
+   "status": "ok",
+   "url": "https://klust.edu.my/admissions/international-students/"
+  },
+  "genovasi": {
+   "rm": 3150,
+   "checked": "05/12/2026",
+   "status": "ok",
+   "url": "https://www.genovasi.edu.my/copy-of-malaysia"
+  }
+ }
+}

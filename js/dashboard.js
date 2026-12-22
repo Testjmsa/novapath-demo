@@ -113,7 +113,7 @@ function render() {
     <section class="d-hero card">
       <div class="d-ring" id="dRing" style="--v:0" title="EMGS"><div><b>—</b><small>EMGS</small></div></div>
       <div><span class="kicker">${t("d.hi")}</span><h1>${esc(u.name || "")}</h1>
-        <p class="uid">${t("d.uid")}: <b>${esc(u.id || "")}</b></p><p class="muted" style="margin:.2em 0">${icon("phone")} ${esc(u.phone)}${lvl ? ` · ${icon("cap")} ${esc(EDU_LABEL[lvl])}` : u.eduLevel === "parent" ? ` · ${t("gate.parent")}` : ""}</p>
+        <p class="uid">${t("d.uid")}: <b>${esc(u.id || "")}</b></p><p class="d-yt" id="dYT" hidden></p><p class="muted" style="margin:.2em 0">${icon("phone")} ${esc(u.phone)}${lvl ? ` · ${icon("cap")} ${esc(EDU_LABEL[lvl])}` : u.eduLevel === "parent" ? ` · ${t("gate.parent")}` : ""}</p>
         <p style="margin:0">${isBn() ? "নিচে আপনার ফাইলের অবস্থা দেখুন — বাকি সব উপরের মেনুতে।" : "See your file status below — everything else is in the menu above."}</p></div>
       <button class="btn btn-line sm d-out" id="logout">${t("d.logout")}</button>
     </section>
@@ -133,6 +133,7 @@ function render() {
     const p = e && e.show && e.percent != null ? Math.max(0, Math.min(100, +e.percent)) : null;
     el.style.setProperty("--v", p == null ? 0 : p);
     el.title = e && e.status ? "EMGS — " + e.status : "EMGS";
+    const yt = $("#dYT"); if (yt && p != null) { yt.hidden = false; yt.innerHTML = `EMGS — ${isBn() ? "গতকাল" : "Yesterday"} <b>${e.yesterday == null ? "—" : num(e.yesterday) + "%"}</b> · ${isBn() ? "আজ" : "Today"} <b>${num(p)}%</b>`; }
     el.innerHTML = `<div><b>${p == null ? "—" : num(p) + "%"}</b><small>${p != null ? "EMGS" : e && !e.show ? (isBn() ? "EMGS চলছে" : "EMGS in progress") : (isBn() ? "EMGS শুরু হয়নি" : "EMGS not started")}</small></div>`;
   });
   /* v1.3: নাম/ফোন CRM থেকে টাটকা আনা — CRM-এ বদলালে এখানেও বদলায় (আগে login-এর সময়ের পুরনো কপি দেখাত) */

@@ -91,7 +91,7 @@ window.addEventListener("message", (e) => {
   const u = getUser(), box = $("#dPortal");
   if (m.ready && u) PF.contentWindow.postMessage({ np: "dash", sid: u.id, pin: u.pin, lang: LANG }, portalOrigin());
   if (m.h) PF.style.height = Math.max(200, m.h) + "px";
-  if (m.state === "ok") { const l = $("#dpLoad"); if (l) l.hidden = true; }
+  if (m.state === "ok" || m.state === "kicked") { const l = $("#dpLoad"); if (l) l.hidden = true; }   // kicked = অন্য ডিভাইসে লগইন (পোর্টালের ভেতরে বার্তা দেখায়)
   if (m.state === "none") { box.hidden = true; }      // এই student-এর পোর্টাল চালু নেই (বা অফিস বন্ধ করেছে) — শুধু ড্যাশবোর্ড দেখাবে
   if (m.top) box.scrollIntoView({ behavior: "smooth", block: "start" });
 });

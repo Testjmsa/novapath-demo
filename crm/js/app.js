@@ -18,9 +18,10 @@ const NAV = [
   ["documents", "Documents", "folder", () => S.can.admission()],
   ["ielts", "IELTS Centre", "book", () => S.can.ielts()],
   ["tasks", "Tasks", "check", () => true],
+  ["progress", "Daily progress", "edit", () => true],
   ["finance", "Finance", "coin", () => S.can.finance()],
   ["reports", "Reports", "chart", () => S.can.reports()],
-  ["reminders", "Reminders", "bell", () => true],
+  ["reminders", "Notifications", "bell", () => true],
   ["settings", "Team & Settings", "gear", () => true],
   ["help", "My Guide (বাংলা)", "book", () => true],
 ];
@@ -116,7 +117,8 @@ const GUIDES = {
   tasks: ["<b>New task</b> দিয়ে এক বা একাধিক জনকে কাজ দিন, deadline আর priority সহ।", "কার্ডে ক্লিক করে অবস্থা বদলান (To Do → In Progress → Review → Completed) আর মন্তব্য লিখুন।"],
   finance: ["প্রথমে <b>Invoice</b> (কিসের টাকা, কত), তারপর টাকা পেলে সেই invoice-এ <b>Payment</b> — রসিদ প্রিন্ট হয়।", "মালয়েশিয়ার student-এর EMGS ফি নিলে Fee type-এ <b>EMGS Fee</b> দিন; পুরো টাকা জমা হলে student portal-এ EMGS কার্ড চালু হয়।", "bKash/Nagad/Bank হলে Transaction ID লাগবে।"],
   reports: ["রিপোর্ট বেছে তারিখ/দেশ/counsellor দিয়ে ছোট করুন; Excel বা PDF নামাতে পারবেন (অনুমতি থাকলে)।"],
-  reminders: ["আজ যা করতে হবে: follow-up, ভিসার তারিখ, পাসপোর্টের মেয়াদ, বাকি টাকা, যাচাইয়ের অপেক্ষায় কাগজ।", "লাইনে ক্লিক করলে সংশ্লিষ্ট student খোলে।"],
+  progress: ["প্রতিদিন সংখ্যা দিন: কতজনকে counselling করলেন (− / + বোতাম), আর Payment, Tuition fee, Documents, Application-এ <b>+ যোগ করুন</b> চেপে Student ID দিন — নাম নিজে থেকেই আসে।", "Payment-এ <b>কিসের টাকা</b> (EMGS, IELTS, …) বেছে নিন। Application জমা দিলে ওই student-এর status নিজে থেকে “Application Submitted” হয়।", "<b>Extra tasks</b>-এ বাকি কাজ লিখুন, তারপর <b>জমা দিন</b>। আজ রাত ১২টা পর্যন্ত বদলানো যায়।"],
+  reminders: ["<b>নতুন খবর</b> ট্যাবে সব notification: নতুন lead, payment, document, application, visa, EMGS, task, IELTS। লাল = এখনো দেখেননি।", "আজ যা করতে হবে: follow-up, ভিসার তারিখ, পাসপোর্টের মেয়াদ, বাকি টাকা, যাচাইয়ের অপেক্ষায় কাগজ।", "লাইনে ক্লিক করলে সংশ্লিষ্ট student খোলে।"],
   settings: ["<b>Team</b>: কর্মী যোগ করা, Login ID আর পাসওয়ার্ড (Admin)। <b>Role permissions</b>: কোন পদ কী পারবে (Admin, পাসওয়ার্ড দিয়ে)।", "<b>My account</b>: নিজের ছবি, পাসওয়ার্ড বদল আর 2-step login।"],
 };
 function addGuide(page, route, args) {
@@ -133,7 +135,7 @@ function render() {
   if (!route) route = "dashboard";
   const navKey = PARENT[route] || route, item = NAV.find((n) => n[0] === navKey);
   if (!CRM.views[route] || !item || !item[3]()) { route = "dashboard"; args = []; }
-  const rems = CRM.reminders(), n = rems.length, bell = $("#bellN");
+  const rems = CRM.reminders(), n = rems.length + CRM.unseen().length, bell = $("#bellN");
   bell.hidden = !n; bell.textContent = n > 99 ? "99+" : n;
   $("#nav").innerHTML = NAV.filter((x) => x[3]()).map(([k, l, i]) => `<a class="nav ${k === (PARENT[route] || route) ? "on" : ""}" href="#/${k}">${ic(i)} ${l}${k === "reminders" && n ? `<span class="cnt">${n}</span>` : ""}${k === "chat" && CRM.chatUnread && CRM.chatUnread() ? `<span class="cnt">${CRM.chatUnread()}</span>` : ""}</a>`).join("");
   const al = $("#alerts"); if (al && CRM.alertBar) al.innerHTML = CRM.alertBar();
@@ -143,6 +145,18 @@ function render() {
   catch (ex) { console.error(ex); page.innerHTML = `<div class="empty">Something went wrong on this page: ${esc(ex.message)}</div>`; }
   /* v1.3: CRM খোলার সময় আর EMGS চেক হয় না (CRM ধীর হতো) — Supabase প্রতিদিন সকাল ৮টায় নিজেই আনে; EMGS পেজের ↻ চাপলে এখনই */
 
+}
+/* v1.2: নতুন খবর এলে ঘণ্টার সংখ্যা বদলায়, আর browser alert চালু থাকলে phone/computer-এ notification যায় */
+function bellCount() { if (!S.me || !$("#bellN")) return; const n = CRM.reminders().length + CRM.unseen().length, b = $("#bellN"); b.hidden = !n; b.textContent = n > 99 ? "99+" : n; }
+window.addEventListener("crm:bell", () => { bellCount(); const nv = document.querySelector('#nav a[href="#/reminders"] .cnt'); if (nv) { const n = CRM.reminders().length + CRM.unseen().length; nv.textContent = n; nv.hidden = !n; } });
+function pushAlerts() {
+  if (!S.me || !("Notification" in window) || Notification.permission !== "granted") return;
+  const K2 = "npcrm-alerted:" + S.me.id, last = localStorage.getItem(K2) || new Date(Date.now() - 600e3).toISOString();
+  const fresh = CRM.unseen().filter((u) => u.at > last);
+  if (!fresh.length) return;
+  localStorage.setItem(K2, fresh[0].at);
+  const body = fresh.slice(0, 3).map((u) => u.icon + " " + u.text).join("\n") + (fresh.length > 3 ? `\n+${fresh.length - 3} more` : "");
+  try { const x = new Notification(`NovaPath CRM — ${fresh.length} new`, { body, icon: "assets/logo.svg", tag: "np-upd" }); x.onclick = () => { window.focus(); location.hash = "#/reminders/updates"; }; } catch (e) {}
 }
 let lastKey = "";
 function start() {
@@ -164,6 +178,7 @@ function start() {
       if (a !== b) return (err.textContent = "The two passwords are not the same");
       try { await S.changePassword(a); S.log("password-change", "user", S.me.id, "first login"); m.close(); toast("Password saved", "ok"); } catch (ex) { err.textContent = ex.message; } };
   }
+  pushAlerts();
   if (CRM.missedPopup && !S.me.must_change) setTimeout(() => { if (S.me) CRM.missedPopup(); }, 700);
   if (CRM.chatPoll) { clearInterval(window.__chatT); CRM.chatPoll(); window.__chatT = setInterval(() => { if (!document.hidden) CRM.chatPoll(); }, 15000); }
   if ("Notification" in window && Notification.permission === "granted") {
@@ -179,7 +194,7 @@ let lastSync = Date.now();
 async function autoSync() {
   const typing = document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
   if (!S.me || document.hidden || document.querySelector(".modal-bg") || typing) return;
-  try { await S.reload(true); lastSync = Date.now(); render(); } catch (ex) { console.warn("sync failed", ex); }
+  try { await S.reload(true); lastSync = Date.now(); render(); pushAlerts(); } catch (ex) { console.warn("sync failed", ex); }
 }
 if (S.LIVE) {
   setInterval(autoSync, 300000);

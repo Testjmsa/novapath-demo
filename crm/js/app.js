@@ -8,7 +8,8 @@ const NAV = [
   ["dashboard", "Dashboard", "home", () => true],
   ["team", "Team work", "chart", () => S.can.teamWatch()],
   ["students", "Students & Leads", "users", () => S.can.students()],
-  ["chat", "Live chat (website)", "phone", () => S.can.liveChat()],
+  ["chat", "Inbox (all chats)", "phone", () => S.can.liveChat()],
+  ["integrations", "Integrations", "globe", () => S.is("admin", "manager", "operation")],
   ["unis", "Universities & EMGS", "globe", () => S.can.students() || S.can.admission()],
   ["learn", "Course finder & learning", "book", () => S.can.students() || S.can.admission()],
   ["emgs", "EMGS progress", "chart", () => S.can.admission() || S.can.emgsCtl()],
@@ -125,7 +126,7 @@ function addGuide(page, route, args) {
 }
 let autoEmgs = false;
 function render() {
-  if (!S.me) return S.pendingVerify ? verifyView(S.pendingVerify) : loginView();
+  if (!S.me) { clearInterval(window.__chatT); return S.pendingVerify ? verifyView(S.pendingVerify) : loginView(S.takeKicked()); }
   if (!$("#page")) shell();
   document.body.classList.remove("nav-open");
   let [route = "dashboard", ...args] = location.hash.replace(/^#\/?/, "").split("/").map(decodeURIComponent);
@@ -145,7 +146,7 @@ function render() {
 }
 let lastKey = "";
 function start() {
-  if (!S.me) return loginView();
+  if (!S.me) return loginView(S.takeKicked());
   $("#page") && $("#page").closest(".shell").remove(); app.innerHTML = "";
   render();
   if (S.recovery && !document.querySelector("#recPw")) {      // ইমেইলের "reset password" লিংক থেকে এসেছেন
@@ -185,6 +186,18 @@ if (S.LIVE) {
   document.addEventListener("visibilitychange", () => { if (!document.hidden && Date.now() - lastSync > 300000) autoSync(); });
 }
 
+/* v1.6: এক অ্যাকাউন্ট — এক ডিভাইস। অন্য ডিভাইসে একই অ্যাকাউন্টে লগইন হলে এখানে ২০ সেকেন্ডের মধ্যে (ট্যাবে ফিরলে সাথে সাথে) লগআউট */
+let seatBusy = false;
+async function seatWatch() {
+  if (!S.me || document.hidden || seatBusy) return; seatBusy = true;
+  try { if (!(await S.seatCheck())) { document.querySelectorAll(".modal-bg").forEach((m) => m.remove()); render(); } } catch (e) { console.warn(e); }
+  seatBusy = false;
+}
+setInterval(seatWatch, 20000);
+document.addEventListener("visibilitychange", seatWatch);
+window.addEventListener("focus", seatWatch);
+window.addEventListener("storage", (e) => { if (e.key === S.SEATS) seatWatch(); });   // DEMO: অন্য ট্যাবে লগইন হলে সাথে সাথে
+
 app.innerHTML = '<div class="login"><div class="card"><p class="muted">Loading…</p></div></div>';
-S.init().then(() => { if (!S.me && S.pendingVerify) verifyView(S.pendingVerify); else if (!S.me && S.authError) loginView(S.authError); else start(); }).catch((ex) => { console.error(ex); loginView(ex.message); });
+S.init().then(() => { if (!S.me && S.pendingVerify) verifyView(S.pendingVerify); else if (!S.me && S.authError) loginView(S.authError); else if (!S.me && S.kicked) loginView(S.takeKicked()); else start(); }).catch((ex) => { console.error(ex); loginView(ex.message); });
 })();

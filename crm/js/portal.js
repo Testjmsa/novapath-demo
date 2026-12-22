@@ -25,6 +25,8 @@ const T = {
   sent: ["নাম্বারটা আমাদের কাছে থাকলে SMS-এ কোড গেছে (১০ মিনিট চলবে)।", "If we have this number, a code has been sent by SMS (valid for 10 minutes)."], demo: ["DEMO — SMS যায় না। কোড:", "DEMO — no SMS is sent. Code:"],
   yourPin: ["আপনার নতুন PIN", "Your new PIN"], keep: ["PIN কাউকে দেবেন না।", "Do not share your PIN."], back: ["← ফিরে যান", "← Back"],
   logout: ["Log out", "Log out"], menu: ["মেনু", "Menu"],
+  kicked: ["আপনার অ্যাকাউন্টে অন্য একটা ডিভাইস থেকে লগইন হয়েছে, তাই এখানে লগআউট করা হয়েছে। এখানে দেখতে চাইলে আবার লগইন করুন (তখন অন্য ডিভাইসটা লগআউট হবে)।", "You were logged out here because your account was opened on another device. Log in again to use it here (the other device will then be logged out)."],
+  here: ["এই ডিভাইসে খুলুন", "Open on this device"],
   nHome: ["হোম", "Home"], nUnis: ["ইউনিভার্সিটি", "Universities"], nElig: ["Eligibility", "Eligibility"], nAbout: ["আমাদের সম্পর্কে", "About us"], nBook: ["ফ্রি অফিস ভিজিট", "Book free visit"],
   tOver: ["আমার ফাইল", "My file"], tDocs: ["কাগজপত্র", "Documents"], tApps: ["আবেদন", "Applications"], tVisa: ["ভিসা / EMGS", "Visa / EMGS"], tPay: ["পেমেন্ট", "Payments"], tClass: ["ক্লাস", "Classes"],
   now: ["বর্তমান অবস্থা", "Current status"], journey: ["আপনার যাত্রাপথ", "Your journey"], todo: ["এখন আপনার করণীয়", "What you need to do now"], todoOk: ["✓ আপাতত আপনার কিছু করার নেই — আমরা আপনার ফাইল নিয়ে কাজ করছি।", "✓ Nothing to do right now — we are working on your file."],
@@ -89,17 +91,17 @@ function head(inner, inside) {
     <div class="sp-top"><div class="sp-in">${inner}</div></div>`;
 }
 const bindHead = () => { if (EMBED) return; $("#spLang").onclick = () => setLang(bn() ? "en" : "bn"); $("#spBurger").onclick = () => $("#spLinks").classList.toggle("open"); };
-let timer, last = null;
+let timer, seatT, cur = null, last = null;
 
 function login(msg = "") {
-  clearInterval(timer); last = null;
+  clearInterval(timer); clearInterval(seatT); cur = null; last = null;
   if (EMBED) { root.innerHTML = ""; tell({ state: "none" }); return; }
   root.innerHTML = `${head(`<div class="sp-hello"><h1>${t("title")}</h1><p>${t("sub")}</p></div>`)}
     <div class="sp-login"><div class="card"><form id="spf"><label class="fld"><span>${t("idLabel")}</span><input id="spi" required placeholder="017XXXXXXXX / NP1001" autocomplete="username"></label>
     <label class="fld"><span>${t("pinLabel")}</span><input id="spp" required inputmode="numeric" maxlength="6" type="password" autocomplete="current-password"></label><p class="err">${esc(msg)}</p><button class="btn btn-primary">${t("see")}</button>
     <p class="muted mini" style="margin:0;text-align:center"><a href="#" id="spForgot">${t("forgot")}</a> — ${t("forgotS")}</p></form></div></div>`;
   bindHead();
-  $("#spf").onsubmit = async (e) => { e.preventDefault(); const b = e.target.querySelector("button"); b.disabled = true; await load($("#spi").value, $("#spp").value, true); b.disabled = false; };
+  $("#spf").onsubmit = async (e) => { e.preventDefault(); const b = e.target.querySelector("button"); b.disabled = true; await load($("#spi").value, $("#spp").value, true, true); b.disabled = false; };
   $("#spForgot").onclick = (e) => { e.preventDefault(); forgot(); };
 }
 /* PIN ভুলে গেলে: নিজের মোবাইলে OTP → নতুন PIN */
@@ -115,16 +117,33 @@ function forgot() {
   $("#o2").onsubmit = async (e) => { e.preventDefault(); const b = e.target.querySelector("button"); b.disabled = true;
     try { const r = await S.otpStudentReset($("#oph").value, $("#ocode").value);
       box.innerHTML = `<div style="text-align:center"><p class="muted" style="margin:0">${t("yourPin")}</p><p class="mono" style="font-size:2rem;font-weight:800;color:var(--primary);margin:6px 0">${esc(r.pin)}</p><p class="mini muted">Student ID: <b>${esc(r.sid)}</b> · ${t("keep")}</p><button class="btn btn-primary" id="ogo">${t("see")}</button></div>`;
-      $("#ogo").onclick = () => load(r.sid, r.pin, true); }
+      $("#ogo").onclick = () => load(r.sid, r.pin, true, true); }
     catch (ex) { $("#o2 .err").textContent = ex.message; b.disabled = false; } };
 }
 const DKEY = "np-portal-last";   /* v1.3.1: শেষ দেখা তথ্য এই ট্যাবে রাখা — পরের বার সাথে সাথে দেখায়, পেছনে টাটকা তথ্য আনে */
-async function load(sid, pin, first) {
+/* v1.6: এক অ্যাকাউন্ট — এক ডিভাইস। লগইন ফর্ম থেকে এলে (claim) এই ডিভাইস চালু হয়, অন্যটা ২০ সেকেন্ডের মধ্যে লগআউট */
+function kicked(sid, pin) {
+  clearInterval(timer); clearInterval(seatT); cur = null; last = null;
+  sessionStorage.removeItem(KEY); sessionStorage.removeItem(DKEY); localStorage.removeItem(KEY);
+  if (!EMBED) return login(t("kicked"));
+  root.innerHTML = `<div class="sp-login"><div class="card" style="text-align:center"><p class="err">${t("kicked")}</p><button class="btn btn-primary" id="spHere" type="button">${t("here")}</button></div></div>`;
+  $("#spHere").onclick = () => load(sid, pin, true, true);
+  tell({ state: "kicked" });
+}
+async function seatWatch() {
+  if (!cur || document.hidden) return; const [sid, pin] = cur;
+  try { const v = await S.portalSeat(sid, pin, false); if (v.state === "other" && cur && cur[0] === sid) kicked(sid, pin); } catch (e) {}
+}
+document.addEventListener("visibilitychange", seatWatch);
+window.addEventListener("storage", (e) => { if (e.key === S.PSEATS) seatWatch(); });   // DEMO: অন্য ট্যাবে লগইন হলে সাথে সাথে
+async function load(sid, pin, first, claim) {
   let d;
   if (first && !last) { try { const c = JSON.parse(sessionStorage.getItem(DKEY) || "null"); if (c && c.k === sid + "|" + pin && c.d) { show(c.d); tell({ state: "ok" }); } } catch (e) {} }
   try { await READY; d = await S.portal(sid, pin); }
   catch (ex) { if (first || /locked/.test(ex.message)) login(/locked/.test(ex.message) ? t("locked") : t("conn")); return; }
   if (!d) return login(t("wrong"));
+  if (first) { try { const v = await S.portalSeat(sid, pin, !!claim); if (v.state === "other") return kicked(sid, pin); } catch (e) {} }
+  cur = [sid, pin]; clearInterval(seatT); seatT = setInterval(seatWatch, 20000);
   sessionStorage.setItem(KEY, JSON.stringify([sid, pin]));
   try { sessionStorage.setItem(DKEY, JSON.stringify({ k: sid + "|" + pin, d })); } catch (e) {}
   show(d); tell({ state: "ok" });

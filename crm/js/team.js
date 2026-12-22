@@ -97,33 +97,40 @@ const markSeen = (c) => { const x = seen(); x[c.id] = c.last_at; try { localStor
 const lastV = (c) => [...(c.msgs || [])].reverse().find((m) => m.w === "v");
 CRM.chatUnread = () => S.rows("chats").filter((c) => (S.can.liveChat() || (c.claimed || []).includes(S.me.id)) && c.last_at && (seen()[c.id] || "") < c.last_at && lastV(c)).length;
 const who2 = (m) => (m.w === "v" ? "Student" : m.w === "b" ? "Auto-reply" : m.w === "sys" ? "" : m.name || S.uname(m.by));
+let CHF = "";   // v1.7: Inbox-এ চ্যানেল ফিল্টার ("" = সব)
+const chOf = (x) => x.channel || "web";
+const REPLY_TO = { web: "the student sees it on the website", whatsapp: "the student gets it on WhatsApp", messenger: "the student gets it on Messenger", instagram: "the student gets it on Instagram" };
 CRM.views.chat = (root, [id]) => {
-  if (!S.can.liveChat()) { root.innerHTML = '<div class="empty">Live chat is for counsellors.</div>'; return; }
-  const list = S.rows("chats").sort((a, b) => String(b.last_at).localeCompare(String(a.last_at))), c = id ? S.get("chats", id) : null, sn = seen();
+  if (!S.can.liveChat()) { root.innerHTML = '<div class="empty">The Inbox is for counsellors.</div>'; return; }
+  const all = S.rows("chats").sort((a, b) => String(b.last_at).localeCompare(String(a.last_at))), list = all.filter((x) => !CHF || chOf(x) === CHF), c = id ? S.get("chats", id) : null, sn = seen();
+  const cnt = (k) => all.filter((x) => chOf(x) === k).length;
   if (c) markSeen(c);
   const s = c && c.student_id ? S.get("students", c.student_id) : null, mine = c && (c.claimed || []).includes(S.me.id);
-  root.innerHTML = `<div class="ph"><div><span class="kicker">Website</span><h1>Live chat</h1><p>Each new website chat is given to one counsellor at random (a returning student goes to their own counsellor). Others can see it and press <b>Join</b>. Whoever joins and convinces the student is added as a second counsellor; the chat counsellor stays on the student even if someone else becomes the main counsellor.</p></div></div>
-    <div class="chatwrap"><div class="card chatlist">${list.map((x) => { const v = lastV(x), un = x.last_at && (sn[x.id] || "") < x.last_at && v; return `<a href="#/chat/${x.id}" class="chat-it ${x.id === id ? "on" : ""} ${un ? "un" : ""}">${av(x.name || "?", "sm")}<span><b>${esc(x.name || "Visitor")}</b><small>${esc(String(v ? v.t : "").slice(0, 60))}</small></span><span class="chat-r"><small>${fmtDT(x.last_at)}</small>${(x.claimed || []).length ? pill((x.claimed || []).map((u) => S.uname(u).split(" ")[0]).join(", "), "green") : pill("New — not taken", "red")}</span></a>`; }).join("") || '<div class="empty">No website chat yet.</div>'}</div>
-    <div class="card chatbox">${c ? `<div class="chat-h"><div><b>${esc(c.name || "Visitor")}</b> ${s ? `<a class="mini" href="#/student/${s.id}">${esc(s.sid)} — open profile</a>` : ""}<br><small class="muted">${esc(c.page || "")} · started ${fmtDT(c.created_at)}</small></div>
+  root.innerHTML = `<div class="ph"><div><span class="kicker">All chats in one place</span><h1>Inbox</h1><p>Website chat, WhatsApp, Facebook Messenger and Instagram. Each new chat is given to one counsellor at random (a returning student goes to their own counsellor). Others can see it and press <b>Join</b>. Whoever joins and convinces the student is added as a second counsellor.</p></div>${S.is("admin", "manager", "operation") ? `<a class="btn btn-line" href="#/integrations">${ic("gear")} Integrations</a>` : ""}</div>
+    ${CRM.integAlert ? CRM.integAlert() : ""}
+    <div class="chf">${[["", "All", all.length], ["web", "Website", cnt("web")], ["whatsapp", "WhatsApp", cnt("whatsapp")], ["messenger", "Messenger", cnt("messenger")], ["instagram", "Instagram", cnt("instagram")]].map(([k, l, n]) => `<button type="button" class="chf-b ${CHF === k ? "on" : ""}" data-act="chf" data-k="${k}">${k ? CRM.chb(k) : ""}${l} <small>${n}</small></button>`).join("")}</div>
+    <div class="chatwrap"><div class="card chatlist">${list.map((x) => { const v = lastV(x), un = x.last_at && (sn[x.id] || "") < x.last_at && v; return `<a href="#/chat/${x.id}" class="chat-it ${x.id === id ? "on" : ""} ${un ? "un" : ""}"><span class="chav">${av(x.name || "?", "sm")}${CRM.chb(chOf(x))}</span><span><b>${esc(x.name || "Visitor")}</b><small>${esc(String(v ? v.t : "").slice(0, 60))}</small></span><span class="chat-r"><small>${fmtDT(x.last_at)}</small>${(x.claimed || []).length ? pill((x.claimed || []).map((u) => S.uname(u).split(" ")[0]).join(", "), "green") : pill("New — not taken", "red")}</span></a>`; }).join("") || `<div class="empty">${CHF ? "No chats from this channel yet." : "No chats yet."}</div>`}</div>
+    <div class="card chatbox">${c ? `<div class="chat-h"><div><b>${esc(c.name || "Visitor")}</b> ${s ? `<a class="mini" href="#/student/${s.id}">${esc(s.sid)} — open profile</a>` : ""}<br><small class="muted">${CRM.chb(chOf(c))} ${esc(S.CHANNELS[chOf(c)])}${chOf(c) === "web" && c.page ? " · " + esc(c.page) : ""} · started ${fmtDT(c.created_at)}</small></div>
         <span class="chat-act">${mine ? pill("You are on this chat", "green") : `<button class="btn btn-primary" data-act="claim">${(c.claimed || []).length ? "Join (become 2nd counsellor)" : "Assign to me"}</button>`}${S.canChatDelete() ? ` <button class="btn btn-line sm chat-del" data-act="delChat" title="Delete this chat (Admin / Manager / Operation Manager only)">${ic("trash")} Delete chat</button>` : ""}</span></div>
       <div class="chat-msgs" id="cm">${(c.msgs || []).map((m) => m.w === "sys" ? `<p class="chat-sys">${esc(m.t)} · ${fmtDT(m.at)}</p>` : `<div class="cmsg ${m.w}"><small>${esc(who2(m))} · ${fmtDT(m.at)}</small><p>${esc(m.t)}</p></div>`).join("")}</div>
-      ${mine ? `<form class="chat-f" id="cf"><input id="ci" placeholder="Write a reply — the student sees it on the website" autocomplete="off" maxlength="2000"><button class="btn btn-primary">Send</button></form>` : '<p class="muted mini">Assign the chat to yourself to reply.</p>'}`
+      ${mine ? `<form class="chat-f" id="cf"><input id="ci" placeholder="Write a reply — ${REPLY_TO[chOf(c)]}" autocomplete="off" maxlength="2000"><button class="btn btn-primary">Send</button></form>` : '<p class="muted mini">Assign the chat to yourself to reply.</p>'}`
       : '<div class="empty">Choose a chat on the left.</div>'}</div></div>`;
   const cm = $("#cm", root); if (cm) cm.scrollTop = cm.scrollHeight;
   const cf = $("#cf", root); if (cf) cf.onsubmit = async (e) => { e.preventDefault(); const v = $("#ci", root).value; if (!v.trim()) return; try { await S.chatReply(c.id, v); rerender(); setTimeout(() => $("#ci") && $("#ci").focus(), 50); } catch (ex) { toast(ex.message, "bad"); } };
-  on(root, { delChat: async () => { if (!(await confirmBox(`Delete the whole chat with ${c.name || "this visitor"} (${(c.msgs || []).length} messages)? This cannot be undone.`, "Yes, delete"))) return; try { await S.chatDelete(c.id); toast("Chat deleted", "ok"); go("#/chat"); } catch (ex) { toast(ex.message, "bad"); } },
+  on(root, { chf: (el) => { CHF = el.dataset.k; rerender(); }, delChat: async () => { if (!(await confirmBox(`Delete the whole chat with ${c.name || "this visitor"} (${(c.msgs || []).length} messages)? This cannot be undone.`, "Yes, delete"))) return; try { await S.chatDelete(c.id); toast("Chat deleted", "ok"); go("#/chat"); } catch (ex) { toast(ex.message, "bad"); } },
     claim: async () => { try { await S.chatClaim(c.id); toast("This student is now yours" + ((c.claimed || []).length > 1 ? " (shared)" : ""), "ok"); rerender(); } catch (ex) { toast(ex.message, "bad"); } } });
 };
 /* নতুন চ্যাট এলে: শব্দ + ব্রাউজার নোটিফিকেশন (CRM খোলা থাকলে প্রতি ১৫ সেকেন্ডে দেখে) */
-let lastCount = -1;
+let lastCount = -1, integAt = 0;
 CRM.chatPoll = async () => {
   if (!S.me || !S.can.liveChat()) return;
+  if (!S.integ().web || Date.now() - integAt > 300000) { integAt = Date.now(); S.integrations(true).catch(() => {}); }   // সংযোগ ভাঙল কি না — ৫ মিনিটে একবার
   try { await S.refreshChats(); } catch (e) { return; }
   const n = CRM.chatUnread();
   if (lastCount >= 0 && n > lastCount) {
     try { const a = new (window.AudioContext || window.webkitAudioContext)(), o = a.createOscillator(), g = a.createGain(); o.frequency.value = 880; g.gain.value = 0.08; o.connect(g); g.connect(a.destination); o.start(); setTimeout(() => { o.stop(); a.close(); }, 220); } catch (e) {}
-    if ("Notification" in window && Notification.permission === "granted") new Notification("NovaPath CRM — website chat", { body: "A student is chatting on the website. Open Live chat to take them.", icon: "assets/logo.svg" });
-    toast("💬 New website chat message", "ok");
+    if ("Notification" in window && Notification.permission === "granted") new Notification("NovaPath CRM — new message", { body: "A student sent a message. Open the Inbox to take them.", icon: "assets/logo.svg" });
+    toast("💬 New message in the Inbox", "ok");
   }
   lastCount = n;
   const b = document.querySelector('#nav a[href="#/chat"] .cnt'), navA = document.querySelector('#nav a[href="#/chat"]');

@@ -394,7 +394,7 @@ async function loadAll(uid, light) {   /* light = নিজে থেকে হ�
   me = cache.profiles.find((p) => p.id === uid) || null;
   await stuCols();
   await loadPerms();
-  if (!me || !me.active) { const pending = me; me = null; await sb.auth.signOut(); throw new Error(pending ? "Your account is waiting for approval by the Admin." : "No profile found for this account."); }
+  if (!me || !me.active) { const pending = me; me = null; await sb.auth.signOut({ scope: "local" }); throw new Error(pending ? "Your account is waiting for approval by the Admin." : "No profile found for this account."); }
   const rest = TABLES.filter((t) => t !== "profiles" && !(light && t === "activity"));
   (await Promise.all(rest.map(fetchAll))).forEach((rows, i) => (cache[rest[i]] = rows));
 }
@@ -412,7 +412,7 @@ async function deviceSend() {
   if (!LIVE) { demoCode = String(Math.floor(100000 + Math.random() * 900000)); return { state: "sent", email: pendingVerify && pendingVerify.email, demo: demoCode }; }
   const { data, error } = await sb.rpc("device_send"); fail(error); return data;
 }
-async function deviceDone() { pendingVerify = null; if (LIVE) { const { data } = await sb.auth.getUser(); await loadAll(data.user.id); } else { demoTrust(demoPending.id); me = demoPending; demoPending = null; sessionStorage.setItem(LS + "me", me.id); } log("login", "user", me.id, "new device verified by email · " + navigator.userAgent.slice(0, 100)); }
+async function deviceDone() { pendingVerify = null; if (LIVE) { const { data } = await sb.auth.getUser(); await seatClaim(); await loadAll(data.user.id); } else { demoTrust(demoPending.id); me = demoPending; demoPending = null; sessionStorage.setItem(LS + "me", me.id); await seatClaim(me.id); } log("login", "user", me.id, "new device verified by email · " + navigator.userAgent.slice(0, 100)); }
 async function deviceVerify(code) {
   if (!LIVE) { if (!demoCode || String(code).trim() !== demoCode) throw new Error("Wrong or expired code"); return deviceDone(); }
   const { error } = await sb.rpc("device_verify", { p_code: String(code || "").trim(), p_token: devToken(), p_label: devLabel() }); if (error) throw new Error(/code/i.test(error.message) ? "Wrong or expired code" : error.message);
@@ -423,6 +423,53 @@ async function deviceCancel() { pendingVerify = null; demoPending = null; if (LI
 async function deviceReset(uid) {
   if (!LIVE) { const all = JSON.parse(localStorage.getItem(LS + "devices") || "{}"); delete all[uid]; localStorage.setItem(LS + "devices", JSON.stringify(all)); return; }
   const { error } = await sb.rpc("device_reset", { p_uid: uid }); fail(error);
+}
+/* ---------- v1.6: এক অ্যাকাউন্ট — এক ডিভাইস। নতুন ডিভাইসে লগইন হলে আগেরটা নিজে থেকে লগআউট ----------
+   LIVE: পুরো ব্রাউজার = এক ডিভাইস (সব ট্যাব একসাথে চলে)। DEMO: প্রতিটা ট্যাব আলাদা "ডিভাইস", যাতে এক কম্পিউটারেই পরীক্ষা করা যায়।
+   database/update-v1.6-one-device-login.sql না চালানো থাকলে LIVE-এ কিছুই বদলায় না। config.js-এ singleDevice: false দিলে বন্ধ। */
+const ONE = CFG.singleDevice !== false, SEATS = LS + "seats", PSEATS = LS + "pseats";
+const seatTok = () => { if (LIVE) return devToken(); let t = sessionStorage.getItem(LS + "seat"); if (!t) { t = uuid().replace(/-/g, "") + uuid().replace(/-/g, ""); sessionStorage.setItem(LS + "seat", t); } return t; };
+const jget = (k) => { try { return JSON.parse(localStorage.getItem(k) || "{}"); } catch (e) { return {}; } };
+let kicked = sessionStorage.getItem(LS + "kicked") || "";   // পেজ রিলোড হলেও বার্তা থাকে
+const setKicked = (m) => { kicked = m; if (m) sessionStorage.setItem(LS + "kicked", m); else sessionStorage.removeItem(LS + "kicked"); };
+const kickMsg = (v) => `You were logged out here because this account was just logged in on another device${v && v.label ? ` (${v.label})` : ""}. Log in again to use it here — the other device will then be logged out. · অন্য ডিভাইসে লগইন হয়েছে, তাই এখানে লগআউট করা হয়েছে।`;
+const noFn = (e) => /function .* does not exist|Could not find/i.test((e && e.message) || "");
+async function seatClaim(uid) {
+  setKicked("");   // নতুন লগইন হলো — পুরোনো "লগআউট হয়েছে" বার্তা আর দেখানো লাগবে না
+  if (!ONE) return;
+  if (LIVE) { const { error } = await sb.rpc("seat_claim", { p_label: devLabel() }); if (error) { if (noFn(error)) return; throw new Error(error.message); } try { await sb.auth.signOut({ scope: "others" }); } catch (e) {} return; }
+  const all = jget(SEATS); all[uid] = { t: seatTok(), label: devLabel(), at: new Date().toISOString() }; localStorage.setItem(SEATS, JSON.stringify(all));
+}
+/* এই ডিভাইস এখনো চালু? না হলে এখানে লগআউট করে false দেয় (লগইন পাতায় দেখানোর বার্তা: takeKicked()) */
+async function seatState(uid) {
+  if (!ONE) return { state: "ok" };
+  if (LIVE) { const { data, error } = await sb.rpc("seat_state"); return error || !data ? { state: "ok" } : data; }
+  const s = jget(SEATS)[uid]; if (!s) { await seatClaim(uid); return { state: "ok" }; }
+  return s.t === seatTok() ? { state: "ok" } : { state: "other", label: s.label, at: s.at };
+}
+async function seatCheck() {
+  if (!me) return true;
+  const v = await seatState(me.id); if (v.state !== "other") return true;
+  setKicked(kickMsg(v)); await logout(); return false;
+}
+async function seatLive() {   /* LIVE: ডেটা আনার আগে — আগের ডিভাইস হলে database কিছুই দেবে না, তাই আগেই লগআউট */
+  const v = await seatState(); if (v.state !== "other") return true;
+  setKicked(kickMsg(v)); await sb.auth.signOut({ scope: "local" }); return false;
+}
+/* Student portal: student ID/মোবাইল + PIN। claim = লগইন ফর্ম থেকে (আগের ডিভাইস বাদ), নইলে শুধু দেখা */
+async function portalSeat(sidOrPhone, pin, claim) {
+  if (!ONE) return { state: "ok" };
+  if (LIVE) {
+    const { data, error } = claim ? await sb.rpc("portal_seat_claim", { p_sid: sidOrPhone, p_pin: pin, p_token: seatTok(), p_label: devLabel() })
+      : await sb.rpc("portal_seat_check", { p_sid: sidOrPhone, p_pin: pin, p_token: seatTok() });
+    return error || !data ? { state: "ok" } : data;
+  }
+  const norm = (v) => String(v || "").toUpperCase().replace(/[^A-Z0-9]/g, ""), ph = /^[+0-9 ()-]{8,}$/.test(String(sidOrPhone).trim()) ? String(sidOrPhone).replace(/\D/g, "").slice(-10) : "";
+  const st = cache.students.find((x) => norm(x.sid) === norm(sidOrPhone) || (ph && String(x.phone || "").replace(/\D/g, "").slice(-10) === ph));
+  if (!st || !st.portal_pin || st.portal_pin !== String(pin)) return { state: "pin" };
+  const all = jget(PSEATS), cur = all[st.id];
+  if (claim || !cur) { all[st.id] = { t: seatTok(), label: devLabel(), at: new Date().toISOString() }; localStorage.setItem(PSEATS, JSON.stringify(all)); return { state: "ok" }; }
+  return cur.t === seatTok() ? { state: "ok" } : { state: "other", label: cur.label, at: cur.at };
 }
 /* Supabase-এর "password recovery" মেইলের লিংক: CRM-এ ফিরে এসে নতুন পাসওয়ার্ড বসানো */
 let recovery = false, authError = "";
@@ -450,7 +497,7 @@ async function init() {
     if (!data.session) recovery = false;
     if (data.session) {
       if (await needsCode() && !recovery) await sb.auth.signOut({ scope: "local" });
-      else { const v = recovery ? { state: "ok" } : await deviceCheck(); if (v.state === "need") pendingVerify = v; else await loadAll(data.session.user.id); }
+      else { const v = recovery ? { state: "ok" } : await deviceCheck(); if (v.state === "need") pendingVerify = v; else if (recovery || await seatLive()) await loadAll(data.session.user.id); }
     }
     return;
   }
@@ -460,12 +507,14 @@ async function init() {
   window.addEventListener("storage", (e) => { const t = e.key && e.key.startsWith(LS) ? e.key.slice(LS.length) : ""; if (TABLES.includes(t) && e.newValue) { cache[t] = JSON.parse(e.newValue); window.dispatchEvent(new Event("crm:render")); } });
   await loadPerms();
   me = cache.profiles.find((p) => p.id === sessionStorage.getItem(LS + "me") && p.active) || null;
+  if (me) await seatCheck();
 }
 async function login(a, password) {
   if (LIVE) {
     const { data, error } = await sb.auth.signInWithPassword({ email: toEmail(a), password }); if (error) throw new Error(/invalid/i.test(error.message) ? "Wrong login ID or password" : error.message);
     if (await needsCode()) { const e = new Error("Enter the 6-digit code from your authenticator app"); e.mfa = true; throw e; }
     await needDevice();
+    await seatClaim();
     await loadAll(data.user.id);
   }
   else {
@@ -474,18 +523,19 @@ async function login(a, password) {
     if (!u.active) throw new Error("This account is disabled. Ask the Admin.");
     if (u.verify_email && !demoTrusted(u.id)) { demoPending = u; const e = new Error("verify"); e.verify = { state: "need", email: mask(u.verify_email) }; pendingVerify = e.verify; throw e; }
     me = u; sessionStorage.setItem(LS + "me", me.id);
+    await seatClaim(me.id);
   }
   log("login", "user", me.id, navigator.userAgent.slice(0, 120));
 }
 async function logout(everywhere) {
-  if (LIVE) await sb.auth.signOut({ scope: everywhere ? "global" : "local" }); else sessionStorage.removeItem(LS + "me");
+  if (LIVE) { try { await sb.auth.signOut({ scope: everywhere ? "global" : "local" }); } catch (e) {} } else sessionStorage.removeItem(LS + "me");
   me = null; TABLES.forEach((t) => { if (LIVE) cache[t] = []; });
 }
-async function reload(light) { if (LIVE && me) { const v = await deviceCheck(); if (v.state === "need") { pendingVerify = v; me = null; window.dispatchEvent(new Event("crm:render")); throw new Error("verify"); } await loadAll(me.id, light); } }
+async function reload(light) { if (LIVE && me) { const v = await deviceCheck(); if (v.state === "need") { pendingVerify = v; me = null; window.dispatchEvent(new Event("crm:render")); throw new Error("verify"); } if (!(await seatCheck())) { window.dispatchEvent(new Event("crm:render")); throw new Error("other device"); } await loadAll(me.id, light); } }
 /* ---------- 2-step login (authenticator app) ---------- */
 async function needsCode() { try { const { data } = await sb.auth.mfa.getAuthenticatorAssuranceLevel(); return !!data && data.nextLevel === "aal2" && data.currentLevel !== "aal2"; } catch (e) { console.warn(e); return false; } }
 async function mfaFactor() { const { data, error } = await sb.auth.mfa.listFactors(); fail(error); return (data.totp || []).find((f) => f.status === "verified") || null; }
-async function mfaLogin(code) { const f = await mfaFactor(); if (!f) throw new Error("No authenticator is set up"); const { error } = await sb.auth.mfa.challengeAndVerify({ factorId: f.id, code }); if (error) throw new Error("Wrong or expired code"); const { data } = await sb.auth.getUser(); await needDevice(); await loadAll(data.user.id); log("login", "user", me.id, "2-step · " + navigator.userAgent.slice(0, 100)); }
+async function mfaLogin(code) { const f = await mfaFactor(); if (!f) throw new Error("No authenticator is set up"); const { error } = await sb.auth.mfa.challengeAndVerify({ factorId: f.id, code }); if (error) throw new Error("Wrong or expired code"); const { data } = await sb.auth.getUser(); await needDevice(); await seatClaim(); await loadAll(data.user.id); log("login", "user", me.id, "2-step · " + navigator.userAgent.slice(0, 100)); }
 async function mfaEnroll() { const old = await sb.auth.mfa.listFactors(); for (const f of (old.data && old.data.all) || []) if (f.status !== "verified") await sb.auth.mfa.unenroll({ factorId: f.id }); const { data, error } = await sb.auth.mfa.enroll({ factorType: "totp", friendlyName: "NovaPath CRM " + Date.now() }); fail(error); return { id: data.id, qr: data.totp.qr_code, secret: data.totp.secret }; }
 async function mfaConfirm(factorId, code) { const { error } = await sb.auth.mfa.challengeAndVerify({ factorId, code }); if (error) throw new Error("Wrong or expired code"); log("2fa-on", "user", me.id, ""); }
 async function mfaOff() { const f = await mfaFactor(); if (f) { const { error } = await sb.auth.mfa.unenroll({ factorId: f.id }); fail(error); log("2fa-off", "user", me.id, ""); } }
@@ -657,7 +707,10 @@ async function chatClaim(id) {
 async function chatReply(id, text) {
   text = String(text || "").trim().slice(0, 2000); if (!text) return;
   const c = raw("chats", id); if (!c || !(c.claimed || []).includes(me.id)) throw new Error("Assign the chat to yourself first");
-  if (LIVE) { const { error } = await sb.rpc("chat_reply", { p_chat: id, p_text: text }); fail(error); }
+  if (LIVE && c.channel && c.channel !== "web") {   // WhatsApp / Messenger / Instagram: Edge Function মেসেজটা সেভ করে Meta দিয়ে পাঠায়
+    const { data, error } = await sb.functions.invoke("meta-inbox", { body: { action: "send", chat: id, text } });
+    if (error || (data && data.error)) { let m = (data && data.error) || ""; try { if (!m && error.context) m = (await error.context.json()).error; } catch (e) {} if (/reconnect|token/i.test(m || "")) integrations(true); throw new Error(m || "Could not send. Check Integrations."); }
+  } else if (LIVE) { const { error } = await sb.rpc("chat_reply", { p_chat: id, p_text: text }); fail(error); }
   c.msgs = [...(c.msgs || []), { w: "s", t: text, by: me.id, name: staffName(me), at: new Date().toISOString() }]; c.last_at = new Date().toISOString(); if (!LIVE) save("chats");
 }
 /* v1.3: Live chat মুছে ফেলা — শুধু Admin / CEO, Manager, Operation Manager */
@@ -668,7 +721,69 @@ async function chatDelete(id) {
   const c = raw("chats", id); cache.chats = cache.chats.filter((r) => r.id !== id); if (!LIVE) save("chats");
   if (!LIVE) log("delete", "chat", id, "Live chat with " + ((c && c.name) || "visitor"));
 }
-async function refreshChats() { if (LIVE && me) { const rows = await fetchAll("chats"); cache.chats = rows; } else { try { cache.chats = JSON.parse(localStorage.getItem(LS + "chats") || "[]"); } catch (e) {} } return cache.chats.filter((r) => visible("chats", r)); }
+/* v1.7: প্রতি ১৫ সেকেন্ডে শুধু নতুন/বদলানো চ্যাট আসে (আগে প্রতিবার সব চ্যাট আসত — চ্যাট বাড়লে CRM ধীর হতো আর Supabase-এর ডেটা খরচ বাড়ত) */
+async function refreshChats() {
+  if (LIVE && me) {
+    const since = cache.chats.reduce((m, c) => (c.last_at && c.last_at > m ? c.last_at : m), "");
+    if (!since) cache.chats = await fetchAll("chats");
+    else { const { data, error } = await sb.from("chats").select("*").gt("last_at", since).order("last_at").limit(500); if (!error) (data || []).forEach((r) => { const i = cache.chats.findIndex((c) => c.id === r.id); if (i >= 0) cache.chats[i] = r; else cache.chats.push(r); }); }
+  } else { try { cache.chats = JSON.parse(localStorage.getItem(LS + "chats") || "[]"); } catch (e) {} }
+  return cache.chats.filter((r) => visible("chats", r));
+}
+
+/* ---------- v1.7: Integrations — Website chat, WhatsApp, Facebook Messenger, Instagram: সব মেসেজ এক Inbox-এ ----------
+   LIVE: database/update-v1.7-social-inbox.sql + extras/meta-inbox (Supabase Edge Function) লাগে। Meta-র token শুধু database-এ থাকে, ব্রাউজারে কখনো আসে না।
+   DEMO: "Connect" চাপলে সংযুক্ত দেখায়, আর "Send a test message" দিয়ে নমুনা মেসেজ আসে। */
+const CHANNELS = { web: "Website chat", whatsapp: "WhatsApp", messenger: "Facebook Messenger", instagram: "Instagram" };
+const CH_SRC = { web: "Website", whatsapp: "WhatsApp", messenger: "Facebook", instagram: "Instagram" };
+let INTEG = null;
+async function integrations(force) {
+  if (INTEG && !force) return INTEG;
+  let m = {};
+  if (LIVE) { const { data, error } = await sb.rpc("integrations_list"); if (error) m = noFn(error) ? { _setup: true } : {}; else (data || []).forEach((r) => (m[r.channel] = r)); }
+  else m = jget(LS + "integrations");
+  m.web = { channel: "web", status: "connected", account_name: "Built into your website" };
+  INTEG = m; return m;
+}
+async function integrationSave(channel, f) {
+  if (!is("admin")) throw new Error("Only the Admin / CEO can connect channels");
+  if (!CHANNELS[channel] || channel === "web") throw new Error("Unknown channel");
+  const name = String(f.account_name || "").trim(), id = String(f.account_id || "").trim(), token = String(f.token || "").trim();
+  if (!name || !id) throw new Error("Fill in the name and the ID");
+  if (LIVE) { if (token.length < 20) throw new Error("Paste the access token"); const { error } = await sb.rpc("integration_save", { p_channel: channel, p_account_id: id, p_account_name: name, p_token: token }); if (error) throw new Error(noFn(error) ? "Run database/update-v1.7-social-inbox.sql in Supabase first" : error.message); }
+  else { const all = jget(LS + "integrations"); all[channel] = { channel, status: "connected", account_name: name, account_id: id, connected_at: new Date().toISOString() }; localStorage.setItem(LS + "integrations", JSON.stringify(all)); }
+  log("connect", "integration", null, CHANNELS[channel] + " · " + name);
+  return integrations(true);
+}
+async function integrationOff(channel) {
+  if (!is("admin")) throw new Error("Only the Admin / CEO can disconnect channels");
+  if (LIVE) { const { error } = await sb.rpc("integration_off", { p_channel: channel }); fail(error); }
+  else { const all = jget(LS + "integrations"); delete all[channel]; localStorage.setItem(LS + "integrations", JSON.stringify(all)); }
+  log("disconnect", "integration", null, CHANNELS[channel]);
+  return integrations(true);
+}
+/* DEMO: নতুন কেউ মেসেজ দিলে যা হয় — নতুন lead (Students-এ) + Inbox-এ চ্যাট, পালা করে একজন counsellor */
+const DEMO_PEOPLE = {
+  whatsapp: [["Rafiq Islam", "01711-234567", "আসসালামু আলাইকুম। মালয়েশিয়াতে ব্যাচেলর করতে সব মিলিয়ে কত খরচ হবে?"], ["Sadia Akter", "01822-345678", "IELTS 6.0 আছে, UK-তে Masters-এর জন্য কী কী কাগজ লাগবে?"], ["Mahmud Hasan", "01933-456789", "September intake-এ কি এখনো আবেদন করা যাবে?"]],
+  messenger: [["Nusrat Jahan", "", "Hi! IELTS ছাড়া কি বিদেশে পড়তে যাওয়া যায়?"], ["Arafat Rahman", "", "আপনাদের অফিস কোথায়? সরাসরি কথা বলতে চাই।"], ["Tania Sultana", "", "Scholarship নিয়ে কি সাহায্য করেন?"]],
+  instagram: [["tanvir.ahmed", "", "Spring intake কবে শুরু? খরচ কেমন?"], ["mim_khan", "", "Australia-তে Nursing পড়ার জন্য কী লাগবে?"], ["sajid.travels", "", "Visa processing কতদিন লাগে?"]],
+};
+async function socialDemo(channel) {
+  if (LIVE) throw new Error("Test messages are for the demo. In the live CRM, send a real message to your page or number.");
+  const list = DEMO_PEOPLE[channel]; if (!list) throw new Error("Unknown channel");
+  const [name, phone, text] = list[Math.floor(Math.random() * list.length)], now = new Date().toISOString(), ext = channel + "-" + name.replace(/\W+/g, "").toLowerCase();
+  let c = cache.chats.find((x) => x.channel === channel && x.ext_id === ext);
+  if (!c) {
+    const pool = cache.profiles.filter((p) => p.active && ["counsellor", "senior"].includes(p.role)), pick = pool.length ? pool[Math.floor(Math.random() * pool.length)] : null;
+    const st = await add("students", { name, phone: phone || null, whatsapp: channel === "whatsapp" ? phone : null, source: CH_SRC[channel], status: "new", priority: "warm", next_followup: today(), nationality: "Bangladeshi", pref_country: "Malaysia", counsellor_id: pick ? pick.id : null });
+    cache.notes.push({ id: uuid(), created_at: now, created_by: null, student_id: st.id, type: "internal", text: `New lead from ${CHANNELS[channel]} — created automatically from the first message.` }); save("notes");
+    c = { id: uuid(), token: uuid(), channel, ext_id: ext, student_id: st.id, name, page: CHANNELS[channel], msgs: pick ? [{ w: "sys", t: `${staffName(pick)} got this chat (shared in turn)`, at: now }] : [], claimed: pick ? [pick.id] : [], created_at: now, last_at: now };
+    cache.chats.push(c);
+  }
+  c.msgs = [...(c.msgs || []), { w: "v", t: text, at: now }]; c.last_at = now; save("chats");
+  return c;
+}
+
 
 /* ---------- বেতন ও কমিশন: শুধু Admin/CEO, Accounts আর কর্মী নিজে দেখেন ---------- */
 async function setPay(uid, { salary, commission }) {
@@ -820,7 +935,7 @@ async function portalBulkOff(ids) {
   return n;
 }
 CRM.S = {
-  LIVE, emailResetSend, emailResetFinish, canArrival, arrivalSet, portalBulkOff, deviceSend, deviceVerify, devicePoll, deviceCancel, deviceReset, get pendingVerify() { return pendingVerify; }, ROLES, BASE_ROLES, phoneOf, staffName, setMyProfile, setStaffCode, forward, chatClaim, chatReply, chatDelete, canChatDelete, refreshChats, setPay, payStaff, commissionStudents, otpRequest, otpStaffReset, otpStudentReset, customRoles: () => ({ ...CUSTOM }), saveRoles, BASE_DEPTS, saveDepts, is, can, visible, perm, PERM_LIST, DEF_PERMS, savePerms, perms: () => JSON.parse(JSON.stringify(PERMS)), init, initPortal, login, logout, reload, createUser, changePassword, resetPassword, portal, portalUpload, portalPassport, portalProfile, PROFILE_KEYS, setClassLink, newPin, setMyPhoto, toEmail, loginId, genPassword, mfaFactor, mfaLogin, mfaEnroll, mfaConfirm, mfaOff, dupStudent, resetDemo, catalog: () => JSON.parse(JSON.stringify(CAT)), saveCatalog, allUnis, unisOf, findUni, emgsOf, uniPrograms, emgsCheck, emgsPaid, isMalay, add, set, del, log, putFile, fileUrl,
+  LIVE, CHANNELS, integrations, integ: () => INTEG || {}, integrationSave, integrationOff, socialDemo, seatCheck, portalSeat, SEATS, PSEATS, takeKicked: () => kicked, get kicked() { return kicked; }, emailResetSend, emailResetFinish, canArrival, arrivalSet, portalBulkOff, deviceSend, deviceVerify, devicePoll, deviceCancel, deviceReset, get pendingVerify() { return pendingVerify; }, ROLES, BASE_ROLES, phoneOf, staffName, setMyProfile, setStaffCode, forward, chatClaim, chatReply, chatDelete, canChatDelete, refreshChats, setPay, payStaff, commissionStudents, otpRequest, otpStaffReset, otpStudentReset, customRoles: () => ({ ...CUSTOM }), saveRoles, BASE_DEPTS, saveDepts, is, can, visible, perm, PERM_LIST, DEF_PERMS, savePerms, perms: () => JSON.parse(JSON.stringify(PERMS)), init, initPortal, login, logout, reload, createUser, changePassword, resetPassword, portal, portalUpload, portalPassport, portalProfile, PROFILE_KEYS, setClassLink, newPin, setMyPhoto, toEmail, loginId, genPassword, mfaFactor, mfaLogin, mfaEnroll, mfaConfirm, mfaOff, dupStudent, resetDemo, catalog: () => JSON.parse(JSON.stringify(CAT)), saveCatalog, allUnis, unisOf, findUni, emgsOf, uniPrograms, emgsCheck, emgsPaid, isMalay, add, set, del, log, putFile, fileUrl,
   get me() { return me; },
   get recovery() { return recovery; }, set recovery(v) { recovery = v; }, get authError() { return authError; },
   rows: (t) => cache[t].filter((r) => visible(t, r)),

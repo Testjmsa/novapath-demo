@@ -11,6 +11,7 @@ window.CRM_CONFIG = {
   loginDomain: "staff.example.com",   // Login ID-র পেছনে ভেতরে ভেতরে এটা বসে (যেমন rakib → rakib@staff.example.com)। চালুর পর বদলাবেন না
   defaultPassword: "12345678",       // নতুন কর্মীর প্রথম পাসওয়ার্ড। প্রথম login-এ CRM নিজের পাসওয়ার্ড বসাতে বাধ্য করে। খালি ("") রাখলে প্রত্যেকের আলাদা random পাসওয়ার্ড হয়
   storeKey: "npdemo1:",              // DEMO ডেটার নাম (ব্রাউজারে) — বদলানোর দরকার নেই
+  singleDevice: true,                // v1.6: এক অ্যাকাউন্ট — এক ডিভাইস। নতুন ডিভাইসে লগইন করলে আগেরটা নিজে লগআউট হয় (কর্মী + স্টুডেন্ট)। false = বন্ধ
   maxUploadMB: 180,                  // একটা ফাইলের সর্বোচ্চ সাইজ (MB)। Supabase Free plan-এ ৫০ MB-এর বেশি চলে না — Pro plan-এ Storage settings থেকে বাড়াতে হয়
   // ওয়েবসাইট আর CRM আলাদা ঠিকানায় থাকলে দুটো ঠিকানা এখানে বসান (শেষে / ছাড়া)। খালি থাকলে একই ফোল্ডার ধরে নেয়
   websiteUrl: "",                    // যেমন "https://www.your-agency.com"

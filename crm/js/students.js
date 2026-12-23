@@ -37,10 +37,58 @@ async function setStatus(s, to, reason) {
   S.log("status", "student", s.id, `${s.sid}: ${from} → ${to}`);
 }
 /* Application/Visa আপডেট হলে স্টুডেন্টের স্ট্যাটাস নিজে থেকে এগিয়ে যায় (পিছায় না) */
+/* v1.11: Malaysia-র university যোগ হলে EMGS ফি-র invoice নিজে থেকে (শুধু কত টাকা দিতে হবে)। ভুল হলেও student সেভ আটকায় না */
+CRM.emgsAutoInvoice = async (sid, country, uni) => {
+  if (country !== "Malaysia" || !uni) return;
+  const e = S.emgsOf(uni); if (!e || !(e.rm > 0) || e.inFee) return;
+  const rate = (typeof CONFIG !== "undefined" && +CONFIG.myrToBdt) || 31.5;
+  try { const no = await S.emgsInvoice(sid, e.uni || uni, e.rm, rate); if (no) toast(`EMGS fee RM ${Math.round(e.rm).toLocaleString("en-IN")} (${e.uni || uni}) → invoice ${no}`, "ok"); }
+  catch (ex) { toast(ex.message, "bad"); }
+};
+/* একই ফোন / WhatsApp নাম্বারে দ্বিতীয় Student ID হবে না — alert দেখায়, চাইলে আগের student খোলে */
+async function dupBlock(d, self) {
+  for (const k of ["phone", "whatsapp"]) {
+    if (!d[k] || (self && String(d[k]) === String(self[k] || ""))) continue;
+    const dup = await S.dupStudent(d[k], self && self.sid); if (!dup) continue;
+    const sid = dup.split(" — ")[0], ex = S.rows("students").find((x) => x.sid === sid);
+    toast(`Duplicate number — ${dup}`, "bad");
+    const open = await new Promise((res) => {
+      const m = modal("⚠️ Duplicate number", `<div class="dup-alert"><p>This number <b class="mono">${esc(d[k])}</b> is already saved for:</p><p class="dup-who"><b>${esc(dup)}</b></p>
+        <p class="muted">A second Student ID cannot be created with the same number. ${ex ? "Open that student instead." : "Ask that student's counsellor or the Admin."}</p></div>
+        <div class="modal-f"><button class="btn btn-line" data-no>Close</button>${ex ? `<button class="btn btn-primary" data-yes>Open ${esc(sid)}</button>` : ""}</div>`);
+      m.body.querySelector("[data-no]").onclick = () => { m.close(); res(false); };
+      const y = m.body.querySelector("[data-yes]"); if (y) y.onclick = () => { m.close(); res(true); };
+    });
+    if (open && ex) { go("#/student/" + ex.id); return "open"; }
+    return "stop";
+  }
+  return null;
+}
+const malayApp = (sid) => S.rows("applications").some((a) => a.student_id === sid && a.country === "Malaysia");
 CRM.bump = async (sid, to) => { const s = S.get("students", sid); if (s && s.status !== "lost" && (rank(to) > rank(s.status) || (to === "visa_approved" && s.status === "visa_rejected"))) await setStatus(s, to); };
 
 /* ---------- list ---------- */
-const F = { q: "", status: "", counsellor: "", country: "", priority: "", source: "", scope: sessionStorage.getItem("np-scope") || "", view: sessionStorage.getItem("np-view") || "all" };
+const F = { q: "", status: "", counsellor: "", country: "", priority: "", source: "", dt: "", df: "created", dn: "", dfrom: "", dto: "", scope: sessionStorage.getItem("np-scope") || "", view: sessionStorage.getItem("np-view") || "all" };
+/* তারিখ দিয়ে ফিল্টার: আজ, গতকাল, শেষ ৭/৩০/৯০ দিন, এই মাস, গত মাস, নিজের মতো "শেষ N দিন" বা From–To */
+const DT = [["today", "Today"], ["yesterday", "Yesterday"], ["d7", "Last 7 days"], ["d30", "Last 30 days"], ["d90", "Last 90 days"], ["month", "This month"], ["lastmonth", "Last month"], ["days", "Last … days (type a number)"], ["custom", "Date range (From – To)"]];
+const DF = [["created", "Date added"], ["followup", "Follow-up date"]];
+const localDay = (v) => { if (!v) return ""; const t = String(v); if (t.length <= 10) return t; const d = new Date(t); return isNaN(d) ? t.slice(0, 10) : CRM.ui.ymd(d); };
+const dtRange = () => {
+  const t = today(), d = new Date(), first = (y, m) => CRM.ui.ymd(new Date(y, m, 1)), last = (y, m) => CRM.ui.ymd(new Date(y, m + 1, 0));
+  switch (F.dt) {
+    case "today": return [t, t];
+    case "yesterday": return [addDays(-1), addDays(-1)];
+    case "d7": return [addDays(-6), t];
+    case "d30": return [addDays(-29), t];
+    case "d90": return [addDays(-89), t];
+    case "month": return [first(d.getFullYear(), d.getMonth()), last(d.getFullYear(), d.getMonth())];
+    case "lastmonth": return [first(d.getFullYear(), d.getMonth() - 1), last(d.getFullYear(), d.getMonth() - 1)];
+    case "days": { const n = Math.floor(+F.dn); return n > 0 ? [addDays(-(n - 1)), t] : null; }
+    case "custom": return F.dfrom || F.dto ? [F.dfrom || "0000-01-01", F.dto || "9999-12-31"] : null;
+    default: return null;
+  }
+};
+const dtOk = (s) => { const r = dtRange(); if (!r) return true; const v = localDay(F.df === "followup" ? s.next_followup : s.created_at); return !!v && v >= r[0] && v <= r[1]; };
 /* v1.2: তিন ভাগ — নতুন lead (সাড়া দেওয়া হয়নি), আমার processing student, আর বাকি সবাই */
 const VIEWS = { new: ["🆕 New leads", (s) => s.status === "new"], processing: ["⚙️ Processing", (s) => K.PROCESSING.includes(s.status)], all: ["👥 All students", (s) => s.status !== "new"] };
 const TABS = {
@@ -67,6 +115,13 @@ CRM.views.students = (root, [tab = "all"]) => {
       <select data-ch="f" data-k="country"><option value="">All countries</option>${opts(countries, F.country)}</select>
       <select data-ch="f" data-k="priority"><option value="">Any priority</option>${opts(K.PRIORITY, F.priority)}</select>
       <select data-ch="f" data-k="source"><option value="">Any source</option>${opts(K.SOURCES, F.source)}</select></div>
+    <div class="filters dt-filter"><span class="muted mini">📅 Date:</span>
+      <select data-ch="f" data-k="df" title="Which date to filter by">${opts(DF, F.df)}</select>
+      <select data-ch="f" data-k="dt"><option value="">Any time</option>${opts(DT, F.dt)}</select>
+      <span class="dt-days" ${F.dt === "days" ? "" : "hidden"}>Last <input type="number" min="1" max="3650" id="dtn" data-ch="f" data-k="dn" value="${esc(F.dn)}" placeholder="e.g. 25"> days</span>
+      <span class="dt-custom" ${F.dt === "custom" ? "" : "hidden"}><input type="date" data-ch="f" data-k="dfrom" value="${esc(F.dfrom)}" aria-label="From"> to <input type="date" data-ch="f" data-k="dto" value="${esc(F.dto)}" aria-label="To"></span>
+      <b class="dt-n mini" id="dtN"></b>
+      <button type="button" class="btn btn-line sm" data-act="dtClear" ${F.dt ? "" : "hidden"}>${ic("x")} Clear date</button></div>
     ${S.can.assign() ? `<div class="bulk-tools"><span class="muted mini">Student portal:</span>
       <button type="button" class="btn btn-line sm" data-act="pickNoFile">${ic("check")} যাদের ফাইল খোলা হয়নি, তাদের বাছাই</button>
       <button type="button" class="btn btn-line sm" data-act="pickAll">এই তালিকার সবাই</button>
@@ -75,7 +130,7 @@ CRM.views.students = (root, [tab = "all"]) => {
     <div id="list"></div>`;
   const filtered = () => {
     const q = F.q.toLowerCase().trim();
-    return all.filter(view === "all" && TABS[tab] ? TABS[tab][1] : () => true).filter((s) => (!F.status || s.status === F.status) && (!F.counsellor || s.counsellor_id === F.counsellor) && (!F.country || s.pref_country === F.country) && (!F.priority || s.priority === F.priority) && (!F.source || s.source === F.source)
+    return all.filter(view === "all" && TABS[tab] ? TABS[tab][1] : () => true).filter((s) => (!F.status || s.status === F.status) && (!F.counsellor || s.counsellor_id === F.counsellor) && (!F.country || s.pref_country === F.country) && (!F.priority || s.priority === F.priority) && (!F.source || s.source === F.source) && dtOk(s)
       && (!q || [s.name, S.phoneOf(s), S.can.contact(s) ? s.whatsapp : "", s.sid, s.passport_no, s.email].some((v) => String(v || "").toLowerCase().includes(q))))
       .sort((a, b) => (tab === "followup" ? a.next_followup.localeCompare(b.next_followup) : String(b.created_at).localeCompare(String(a.created_at))));
   };
@@ -93,12 +148,16 @@ CRM.views.students = (root, [tab = "all"]) => {
       { label: "Next follow-up", get: fuCell }, { label: "Source", get: (s) => esc(s.source || "—") },
       ...(bulk ? [{ label: "Portal", get: (s) => (s.portal_pin ? pill("ON", "green") : pill("OFF", "")) }] : []),
     ], filtered(), { empty: "No students match. Try another tab or clear the filters." });
+    const n = $("#dtN", root), r = dtRange(); if (n) n.textContent = r ? `${filtered().length} students · ${fmtD(r[0] === "0000-01-01" ? "" : r[0])} – ${fmtD(r[1] === "9999-12-31" ? "" : r[1])}` : "";
     bar();
   };
   draw();
   $("#q", root).oninput = (e) => { F.q = e.target.value; draw(); };
+  const dtn = $("#dtn", root); if (dtn) dtn.oninput = (e) => { F.dn = e.target.value; draw(); };
+  const dtShow = () => { $(".dt-days", root).hidden = F.dt !== "days"; $(".dt-custom", root).hidden = F.dt !== "custom"; $('[data-act="dtClear"]', root).hidden = !F.dt; };
   on(root, {
-    "ch:f": (el) => { F[el.dataset.k] = el.value; draw(); },
+    "ch:f": (el) => { F[el.dataset.k] = el.value; if (el.dataset.k === "dt") { dtShow(); if (F.dt === "days") $("#dtn", root).focus(); } draw(); },
+    dtClear: () => { Object.assign(F, { dt: "", dn: "", dfrom: "", dto: "" }); rerender(); },
     row: (el) => go("#/student/" + el.dataset.id),
     pick: (el, ev) => { ev.stopPropagation(); const id = el.dataset.id, box = el.querySelector("input"); if (ev.target !== box) box.checked = !box.checked; box.checked ? PICK.add(id) : PICK.delete(id); bar(); },
     pickAll: () => { filtered().forEach((x) => PICK.add(x.id)); draw(); },
@@ -168,12 +227,12 @@ const FULL = (s = {}) => [
 ];
 function newStudent() {
   formModal({ title: "New lead / student", fields: QUICK(), saveLabel: "Add", onSave: async (d) => {
-    const dup = await S.dupStudent(d.phone);
-    if (dup && !(await confirmBox(`This phone number is already in the CRM: ${dup}. Add a second record anyway?`, "Add anyway"))) return false;
+    const dupR = await dupBlock(d); if (dupR === "open") return; if (dupR) return false;
     if (!(await checkPref(d))) return false;
     await readUni(d, "pref_country", "pref_university");
     const { note, ...rest } = d;
     const s = await S.add("students", { ...rest, status: "new", nationality: "Bangladeshi" });
+    await CRM.emgsAutoInvoice(s.id, s.pref_country, s.pref_university);
     if (note) await S.add("notes", { student_id: s.id, type: "internal", text: note });
     S.log("create", "student", s.id, `${s.sid} ${s.name}`); toast("Added " + s.sid, "ok"); location.hash = "#/student/" + s.id;
   } });
@@ -244,7 +303,11 @@ CRM.views.student = (root, [id, tab = "overview"]) => {
       if ("counsellor_id" in d) { d.team_ids = (d.team_ids || []).filter((u) => u !== d.counsellor_id);
         if (!S.can.assign() && d.counsellor_id !== s.counsellor_id && !(await confirmBox("You are transferring this student to another counsellor. You may lose access. Continue?"))) return false; if (d.counsellor_id !== s.counsellor_id) S.log("transfer", "student", s.id, `${s.sid} → ${S.uname(d.counsellor_id)}`); }
       if (!S.can.contact(s)) { delete d.phone; delete d.whatsapp; }       // নাম্বার দেখতে না পেলে বদলাতেও পারবেন না
-      await S.set("students", s.id, d); S.log("update", "student", s.id, s.sid); } }),
+      { const dupR = await dupBlock(d, s); if (dupR === "open") return; if (dupR) return false; }
+      if ("next_followup" in d) { const fu = d.next_followup || null; delete d.next_followup; if (fu !== (s.next_followup || null)) await S.setFollowup(s.id, fu); }
+      const uniNew = ("pref_university" in d && d.pref_university !== s.pref_university) || ("pref_country" in d && d.pref_country !== s.pref_country);
+      await S.set("students", s.id, d); S.log("update", "student", s.id, s.sid);
+      if (uniNew && !malayApp(s.id)) { const cur = { ...s, ...d }; await CRM.emgsAutoInvoice(s.id, cur.pref_country, cur.pref_university); } } }),
     fwd: () => formModal({ title: "Forward " + s.name + " to another counsellor", intro: `<p class="muted">Only the main counsellor (or a Manager) can do this. The new counsellor becomes the main counsellor; nobody else can take a student by themselves.</p>`,
       fields: [{ k: "to", label: "New main counsellor", type: "select", options: counsellors().filter(([id]) => id !== s.counsellor_id), required: true, full: true }, { k: "keep", label: s.counsellor_id === S.me.id ? "Keep me on this student's team too" : "Keep the current counsellor on the team too", type: "checkbox", full: true }],
       saveLabel: "Forward", onSave: async (d) => { await S.forward(s.id, d.to, d.keep); toast("Forwarded to " + S.uname(d.to), "ok"); } }),
@@ -278,16 +341,17 @@ CRM.views.student = (root, [id, tab = "overview"]) => {
     </div>
     <div class="card"><h3>Timeline <span class="muted mini">${notes.length} entries</span></h3>
       ${edit ? `<form class="noteform" id="noteForm"><select id="nt">${opts(K.NOTE_TYPES, "call")}</select><div class="muted mini" style="align-self:center">Calls, WhatsApp, counselling advice, complaints — everything goes here.</div>
-        <textarea id="nx" rows="3" placeholder="What was discussed? Country / university / budget advice, next step…" required></textarea>
+        <textarea id="nx" rows="3" placeholder="What was discussed? Country / university / budget advice, next step… (আগে নোট লিখুন, তারপর follow-up তারিখ দিন)" required></textarea>
         <div class="row"><label class="mini muted">Next follow-up <input type="date" id="nf" value="${e(s.next_followup || "")}"></label><button class="btn btn-primary sm" style="margin-left:auto">${ic("plus")} Add to timeline</button></div></form>` : ""}
       <ul class="tl">${notes.map((n) => `<li class="${e(n.type)}"><b>${e(n.type === "status" ? "Status changed" : lab(K.NOTE_TYPES, n.type))}</b> <span class="muted mini">· ${e(S.uname(n.created_by))} · ${fmtDT(n.created_at)}</span><p>${e(n.text)}</p></li>`).join("") || '<li class="muted">No history yet.</li>'}</ul></div></div>`;
   const nf = $("#noteForm", body);
   if (nf) nf.onsubmit = async (ev) => {
     ev.preventDefault();
     try {
-      const type = $("#nt", body).value, fu = $("#nf", body).value;
-      await S.add("notes", { student_id: id, type, text: $("#nx", body).value.trim() });
-      if (fu !== (s.next_followup || "")) await S.set("students", id, { next_followup: fu || null });
+      const type = $("#nt", body).value, fu = $("#nf", body).value, txt = $("#nx", body).value.trim(), fuNew = fu !== (s.next_followup || "");
+      if (!txt) return toast("আগে নোট লিখুন (কী কথা হলো), তারপর follow-up তারিখ দিন", "bad");
+      await S.add("notes", { student_id: id, type, text: txt });
+      if (fuNew) await S.setFollowup(id, fu);
       if (s.status === "new" && ["call", "whatsapp", "meeting", "email"].includes(type)) await setStatus(s, "contacted");
       if (rank(s.status) < 2 && type === "counselling") await setStatus(s, "counselled");
       rerender();

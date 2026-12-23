@@ -19,7 +19,7 @@ let CAT = { countries: [], unis: [], fees: {}, progs: {} };
 const K = {
   STATUS, TOP,
   LEAD: ["new", "contacted", "counselled"], PROCESSING: ["docs_pending", "applied", "offer", "visa", "visa_approved", "visa_rejected"],
-  SOURCES: ["Facebook", "Website", "WhatsApp", "Referral", "Walk-in", "Phone Call", "Other"],
+  SOURCES: ["Facebook", "Website", "WhatsApp", "Referral", "Office visit", "Walk-in", "Phone Call", "Other"],
   PRIORITY: [["hot", "Hot"], ["warm", "Warm"], ["cold", "Cold"]],
   get COUNTRIES() { return [...BASE_COUNTRIES, ...CAT.countries.filter((c) => !BASE_COUNTRIES.includes(c)), "Other"]; },
   LEVELS: ["Foundation", "Diploma", "Bachelor", "Masters", "PhD"],
@@ -423,7 +423,9 @@ const devToken = () => { let t = ""; try { t = localStorage.getItem("npcrm-devic
 const devLabel = () => { const u = navigator.userAgent; return (/(iPhone|iPad|Android|Windows|Mac OS X|Linux)/.exec(u) || ["Device"])[0] + " · " + ((/(Edg|Chrome|Firefox|Safari)\/[\d.]+/.exec(u) || [""])[0]); };
 const demoTrusted = (uid) => { try { return (JSON.parse(localStorage.getItem(LS + "devices") || "{}")[uid] || []).includes(devToken()); } catch (e) { return false; } };
 const demoTrust = (uid) => { const all = JSON.parse(localStorage.getItem(LS + "devices") || "{}"); all[uid] = [...new Set([...(all[uid] || []), devToken()])]; localStorage.setItem(LS + "devices", JSON.stringify(all)); };
-async function deviceCheck() { const { data, error } = await sb.rpc("device_check", { p_token: devToken() }); if (error) { if (/function .* does not exist|Could not find/i.test(error.message)) return { state: "ok" }; throw new Error(error.message); } return data || { state: "ok" }; }
+/* v1.3: ইমেইল-কোড দিয়ে ডিভাইস যাচাই বন্ধ — শুধু পাসওয়ার্ড দিয়ে login */
+async function deviceCheck() { return { state: "ok" }; }
+async function deviceCheckOld() { const { data, error } = await sb.rpc("device_check", { p_token: devToken() }); if (error) { if (/function .* does not exist|Could not find/i.test(error.message)) return { state: "ok" }; throw new Error(error.message); } return data || { state: "ok" }; }
 async function needDevice() { const v = await deviceCheck(); if (v.state === "need") { pendingVerify = v; const e = new Error("verify"); e.verify = v; throw e; } }
 let demoCode = "";
 async function deviceSend() {
@@ -539,7 +541,7 @@ async function login(a, password) {
     const u = cache.profiles.find((p) => p.email === toEmail(a));
     if (!u || u.pw !== hashPw(password || "")) throw new Error("Wrong login ID or password");
     if (!u.active) throw new Error("This account is disabled. Ask the Admin.");
-    if (u.verify_email && !demoTrusted(u.id)) { demoPending = u; const e = new Error("verify"); e.verify = { state: "need", email: mask(u.verify_email) }; pendingVerify = e.verify; throw e; }
+    if (false && u.verify_email && !demoTrusted(u.id)) { demoPending = u; const e = new Error("verify"); e.verify = { state: "need", email: mask(u.verify_email) }; pendingVerify = e.verify; throw e; }
     me = u; sessionStorage.setItem(LS + "me", me.id);
     await seatClaim(me.id);
   }
@@ -580,11 +582,11 @@ async function changePassword(pw) { if (pw === DEMO_PW) throw new Error("Choose 
   if (!LIVE) return set("profiles", me.id, { pw: hashPw(pw), must_change: false });
   const { error } = await sb.auth.updateUser({ password: pw }); fail(error);
   const r = await sb.rpc("password_changed"); fail(r.error); me.must_change = false; }
-async function dupStudent(phone) {
+async function dupStudent(phone, exceptSid) {   // exceptSid: Edit-এর সময় নিজেকে বাদ দিয়ে খোঁজে
   const d = String(phone || "").replace(/\D/g, "").slice(-10); if (d.length < 7) return null;
-  const local = cache.students.find((s) => [s.phone, s.whatsapp].some((p) => String(p || "").replace(/\D/g, "").slice(-10) === d));
+  const local = cache.students.find((s) => s.sid !== exceptSid && [s.phone, s.whatsapp].some((p) => String(p || "").replace(/\D/g, "").slice(-10) === d));
   if (local) return `${local.sid} — ${local.name}`;
-  if (LIVE) { const { data } = await sb.rpc("dup_student", { p: d }); if (data) return data; }
+  if (LIVE) { const { data } = await sb.rpc("dup_student", { p: d }); if (data && !(exceptSid && String(data).startsWith(exceptSid + " "))) return data; }
   return null;
 }
 /* ---------- Student portal: student নিজের ID + PIN দিয়ে শুধু নিজের অগ্রগতি দেখে (কোনো ফাইল বা অন্যের তথ্য নয়) ---------- */
@@ -705,10 +707,47 @@ async function lookupSid(sid) {
   if (LIVE) { const { data, error } = await sb.rpc("student_lookup", { p_sid: n }); if (!error && data) return data; }
   return null;
 }
+/* v1.3: Follow-up তারিখ — নিজের student (main/team/যিনি তুলেছেন) বা উপরের পদের যে কেউ বদলাতে পারেন।
+   database চুপচাপ না মানলে (0 row) আর "সেভ হয়েছে" ভান করে না — error দেখায় */
+async function setFollowup(id, date) {
+  const d = date || null, r = raw("students", id);
+  if (LIVE) {
+    const { error } = await sb.rpc("set_followup", { p_student: id, p_date: d });
+    if (error) {
+      if (!/could not find|does not exist|schema cache/i.test(error.message || "")) fail(error);
+      const { data, error: e2 } = await sb.from("students").update({ next_followup: d }).eq("id", id).select("id"); fail(e2);
+      if (!data || !data.length) throw new Error("Follow-up তারিখ সেভ হয়নি — database অনুমতি দেয়নি। Admin-কে update-v1.8 SQL চালাতে বলুন");
+    }
+  }
+  if (r) r.next_followup = d;
+  if (!LIVE) save("students");
+  return r;
+}
 /* Application জমা → status নিজে থেকে "Application Submitted" (আগে থাকলে পিছায় না) */
+/* v1.11: Malaysia-র university যোগ হলে student-এর EMGS ফি-র invoice নিজে থেকে হয় (শুধু কত টাকা দিতে হবে)।
+   আগে থেকে EMGS invoice থাকলে নতুন হয় না; অটো-invoice-এ কোনো পেমেন্ট না হলে নতুন university-র ফি দিয়ে আপডেট হয়। */
+async function emgsInvoice(id, uni, rm, rate) {
+  rm = Math.round(+rm * 100) / 100; rate = +rate; if (!(rm >= 100 && rm <= 20000) || !(rate >= 1 && rate <= 200)) return null;
+  const amt = Math.round(rm * rate * 100) / 100, u = String(uni || "").slice(0, 120), items = [{ desc: "EMGS Fee — " + u, rm, amount: amt }], note = "Auto: " + u;
+  if (LIVE) { const { data, error } = await sb.rpc("emgs_invoice", { p_student: id, p_uni: u, p_rm: rm, p_rate: rate });
+    if (error) { if (/could not find|does not exist|schema cache/i.test(error.message || "")) throw new Error("EMGS invoice: Admin-কে update-v1.10 SQL চালাতে বলুন"); fail(error); }
+    try { cache.invoices = await fetchAll("invoices"); } catch (e) {}
+    return data; }
+  const inv = cache.invoices.filter((i) => i.student_id === id && /emgs/i.test(i.category || "")).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0];
+  if (inv) { if (!/^Auto:/.test(inv.note || "") || cache.payments.some((p) => p.invoice_id === inv.id)) return inv.no;
+    await set("invoices", inv.id, { total: amt, rate, items, note }); return inv.no; }
+  const r = await add("invoices", { student_id: id, category: "EMGS Fee", total: amt, discount: 0, rate, items, note }); return r.no;
+}
 async function progressApplied(id) {
   const r = raw("students", id), ord = STATUS.map((a) => a[0]);
-  if (LIVE) { const { data, error } = await sb.rpc("progress_applied", { p_student: id }); fail(error); if (r && data) r.status = data; return data; }
+  if (LIVE) { const { data, error } = await sb.rpc("progress_applied", { p_student: id });
+    if (!error) { if (r && data) r.status = data; return data; }
+    if (!/could not find|does not exist|schema cache/i.test(error.message || "") || !r) fail(error);
+    // v1.3: database update না বসলে নিজের student-এর status সরাসরি বদলায়
+    if (r.status === "lost" || ord.indexOf(r.status) >= ord.indexOf("applied")) return r.status;
+    const from = r.status; await set("students", id, { status: "applied" });
+    await add("notes", { student_id: id, type: "status", text: `Application submitted (from ${me.name}'s daily progress) — status: ${from} → applied` }).catch(() => {});
+    return "applied"; }
   if (!r || r.status === "lost" || ord.indexOf(r.status) >= ord.indexOf("applied")) return r && r.status;
   const from = r.status; r.status = "applied"; save("students");
   cache.notes.push({ id: uuid(), created_at: new Date().toISOString(), created_by: me.id, student_id: id, type: "status", text: `Application submitted (from ${me.name}'s daily progress) — status: ${from} → applied` }); save("notes");
@@ -984,7 +1023,7 @@ async function portalBulkOff(ids) {
   return n;
 }
 CRM.S = {
-  LIVE, lookupSid, progressApplied, assetUpload, assetOpen, emgsDays, CHANNELS, integrations, integ: () => INTEG || {}, integrationSave, integrationOff, socialDemo, seatCheck, portalSeat, SEATS, PSEATS, takeKicked: () => kicked, get kicked() { return kicked; }, emailResetSend, emailResetFinish, canArrival, arrivalSet, portalBulkOff, deviceSend, deviceVerify, devicePoll, deviceCancel, deviceReset, get pendingVerify() { return pendingVerify; }, ROLES, BASE_ROLES, phoneOf, staffName, setMyProfile, setStaffCode, forward, chatClaim, chatReply, chatDelete, canChatDelete, refreshChats, setPay, payStaff, commissionStudents, otpRequest, otpStaffReset, otpStudentReset, customRoles: () => ({ ...CUSTOM }), saveRoles, BASE_DEPTS, saveDepts, is, can, visible, perm, PERM_LIST, DEF_PERMS, savePerms, perms: () => JSON.parse(JSON.stringify(PERMS)), init, initPortal, login, logout, reload, createUser, changePassword, resetPassword, portal, portalUpload, portalPassport, portalProfile, PROFILE_KEYS, setClassLink, newPin, setMyPhoto, toEmail, loginId, genPassword, mfaFactor, mfaLogin, mfaEnroll, mfaConfirm, mfaOff, dupStudent, resetDemo, catalog: () => JSON.parse(JSON.stringify(CAT)), saveCatalog, allUnis, unisOf, findUni, emgsOf, uniPrograms, emgsCheck, emgsPaid, isMalay, add, set, del, log, putFile, fileUrl,
+  LIVE, lookupSid, progressApplied, emgsInvoice, setFollowup, assetUpload, assetOpen, emgsDays, CHANNELS, integrations, integ: () => INTEG || {}, integrationSave, integrationOff, socialDemo, seatCheck, portalSeat, SEATS, PSEATS, takeKicked: () => kicked, get kicked() { return kicked; }, emailResetSend, emailResetFinish, canArrival, arrivalSet, portalBulkOff, deviceSend, deviceVerify, devicePoll, deviceCancel, deviceReset, get pendingVerify() { return pendingVerify; }, ROLES, BASE_ROLES, phoneOf, staffName, setMyProfile, setStaffCode, forward, chatClaim, chatReply, chatDelete, canChatDelete, refreshChats, setPay, payStaff, commissionStudents, otpRequest, otpStaffReset, otpStudentReset, customRoles: () => ({ ...CUSTOM }), saveRoles, BASE_DEPTS, saveDepts, is, can, visible, perm, PERM_LIST, DEF_PERMS, savePerms, perms: () => JSON.parse(JSON.stringify(PERMS)), init, initPortal, login, logout, reload, createUser, changePassword, resetPassword, portal, portalUpload, portalPassport, portalProfile, PROFILE_KEYS, setClassLink, newPin, setMyPhoto, toEmail, loginId, genPassword, mfaFactor, mfaLogin, mfaEnroll, mfaConfirm, mfaOff, dupStudent, resetDemo, catalog: () => JSON.parse(JSON.stringify(CAT)), saveCatalog, allUnis, unisOf, findUni, emgsOf, uniPrograms, emgsCheck, emgsPaid, isMalay, add, set, del, log, putFile, fileUrl,
   get me() { return me; },
   get recovery() { return recovery; }, set recovery(v) { recovery = v; }, get authError() { return authError; },
   rows: (t) => cache[t].filter((r) => visible(t, r)),

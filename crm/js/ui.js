@@ -213,7 +213,7 @@ const bars = (pairs) => { const mx = Math.max(1, ...pairs.map((p) => p[1])); ret
 const GKEY = "np-guide-closed";
 const gClosed = () => { try { return JSON.parse(localStorage.getItem(GKEY) || "[]"); } catch (e) { return []; } };
 function guide(key, items, title = "ব্যবহার নির্দেশিকা") {
-  return `<details class="guide" data-g="${esc(key)}" ${gClosed().includes(key) ? "" : "open"}><summary>📘 ${esc(title)}</summary><ol>${items.map((x) => `<li>${x}</li>`).join("")}</ol></details>`;
+  return `<details class="guide" data-g="${esc(key)}"><summary>📘 ${esc(title)}</summary><ol>${items.map((x) => `<li>${x}</li>`).join("")}</ol></details>`;
 }
 document.addEventListener("toggle", (e) => {
   const d = e.target; if (!d.matches || !d.matches("details.guide")) return;

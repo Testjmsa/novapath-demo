@@ -19,4 +19,15 @@ window.CRM_CONFIG = {
   orgName: "NovaPath Education",
   orgAddress: "Gulshan, Dhaka",
   invoiceAddress: "Level 5, Demo Tower, Gulshan Avenue, Dhaka-1212, Bangladesh",   // invoice-এর নিচের ঠিকানা
+  /* v1.4: "Continue with Meta" — তিনটা নম্বরই গোপন না (App Secret এখানে কখনো বসাবেন না, সেটা থাকে Supabase secrets-এ)। বিস্তারিত: extras/meta-inbox/README.md */
+  metaAppId: "",                     // আপনার নিজের Meta App-এর App ID
+  metaWaConfigId: "",                // WhatsApp Embedded Signup-এর Configuration ID
+  metaPageConfigId: "",              // Messenger + Instagram-এর Configuration ID
+  metaGraph: "v27.0",
+  /* v1.4: Billing পাতা। পাতাটা না চাইলে billing: null দিন। LIVE-এ আসল দাম database (billing_items) থেকে আসে, দুই জায়গায় একই রাখবেন */
+  billing: {
+    seller: "sayeedi.me", sellerPhone: "01849-710128", graceDays: 7,
+    pay: { bKash: "", Nagad: "", Bank: "" },   // যে নাম্বার/অ্যাকাউন্টে টাকা নেবেন। খালি থাকলে "বিক্রেতাকে জিজ্ঞেস করুন" দেখায়
+    prices: { care: 500, inbox: 1499, premium: 5500 },
+  },
 };

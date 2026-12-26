@@ -458,7 +458,7 @@ const seatTok = () => { if (LIVE) return devToken(); let t = sessionStorage.getI
 const jget = (k) => { try { return JSON.parse(localStorage.getItem(k) || "{}"); } catch (e) { return {}; } };
 let kicked = sessionStorage.getItem(LS + "kicked") || "";   // পেজ রিলোড হলেও বার্তা থাকে
 const setKicked = (m) => { kicked = m; if (m) sessionStorage.setItem(LS + "kicked", m); else sessionStorage.removeItem(LS + "kicked"); };
-const kickMsg = (v) => `You were logged out here because this account was just logged in on another device${v && v.label ? ` (${v.label})` : ""}. Log in again to use it here — the other device will then be logged out. · অন্য ডিভাইসে লগইন হয়েছে, তাই এখানে লগআউট করা হয়েছে।`;
+const kickMsg = (v) => /by the Admin/.test((v && v.label) || "") ? "The Admin logged you out of this device. Log in again to continue. · Admin এই ডিভাইস থেকে লগআউট করেছেন, আবার লগইন করুন।" : `You were logged out here because this account was just logged in on another device${v && v.label ? ` (${v.label})` : ""}. Log in again to use it here — the other device will then be logged out. · অন্য ডিভাইসে লগইন হয়েছে, তাই এখানে লগআউট করা হয়েছে।`;
 const noFn = (e) => /function .* does not exist|Could not find/i.test((e && e.message) || "");
 async function seatClaim(uid) {
   setKicked("");   // নতুন লগইন হলো — পুরোনো "লগআউট হয়েছে" বার্তা আর দেখানো লাগবে না
@@ -816,6 +816,7 @@ async function chatClaim(id) {
 async function chatReply(id, text) {
   text = String(text || "").trim().slice(0, 2000); if (!text) return;
   const c = raw("chats", id); if (!c || !(c.claimed || []).includes(me.id)) throw new Error("Assign the chat to yourself first");
+  if (c.channel && c.channel !== "web") needInbox();
   if (LIVE && c.channel && c.channel !== "web") {   // WhatsApp / Messenger / Instagram: Edge Function মেসেজটা সেভ করে Meta দিয়ে পাঠায়
     const { data, error } = await sb.functions.invoke("meta-inbox", { body: { action: "send", chat: id, text } });
     if (error || (data && data.error)) { let m = (data && data.error) || ""; try { if (!m && error.context) m = (await error.context.json()).error; } catch (e) {} if (/reconnect|token/i.test(m || "")) integrations(true); throw new Error(m || "Could not send. Check Integrations."); }
@@ -859,8 +860,9 @@ async function integrationSave(channel, f) {
   if (!CHANNELS[channel] || channel === "web") throw new Error("Unknown channel");
   const name = String(f.account_name || "").trim(), id = String(f.account_id || "").trim(), token = String(f.token || "").trim();
   if (!name || !id) throw new Error("Fill in the name and the ID");
+  needInbox();
   if (LIVE) { if (token.length < 20) throw new Error("Paste the access token"); const { error } = await sb.rpc("integration_save", { p_channel: channel, p_account_id: id, p_account_name: name, p_token: token }); if (error) throw new Error(noFn(error) ? "Run database/update-v1.7-social-inbox.sql in Supabase first" : error.message); }
-  else { const all = jget(LS + "integrations"); all[channel] = { channel, status: "connected", account_name: name, account_id: id, connected_at: new Date().toISOString() }; localStorage.setItem(LS + "integrations", JSON.stringify(all)); }
+  else { const all = jget(LS + "integrations"); all[channel] = { channel, status: "connected", account_name: name, account_id: id, connected_at: new Date().toISOString(), mode: f.mode || "manual", by: me.name }; localStorage.setItem(LS + "integrations", JSON.stringify(all)); }
   log("connect", "integration", null, CHANNELS[channel] + " · " + name);
   return integrations(true);
 }
@@ -871,6 +873,100 @@ async function integrationOff(channel) {
   log("disconnect", "integration", null, CHANNELS[channel]);
   return integrations(true);
 }
+/* ---------- v1.4: "Continue with Meta" — Meta-র নিজের জানালা খোলে, পাসওয়ার্ড শুধু সেখানে লেখা হয়। CRM পায় একবারের কোড, সেটা server (meta-inbox) token-এ বদলায় ---------- */
+const META = () => ({ app: CFG.metaAppId, config: { whatsapp: CFG.metaWaConfigId, messenger: CFG.metaPageConfigId, instagram: CFG.metaPageConfigId } });
+const metaReady = (ch) => !LIVE || !!(META().app && META().config[ch]);
+let sdkP = null;
+function metaSdk() {
+  return sdkP || (sdkP = loadScript("https://connect.facebook.net/en_US/sdk.js").then(() => { window.FB.init({ appId: META().app, autoLogAppEvents: false, xfbml: false, version: CFG.metaGraph || "v27.0" }); })
+    .catch(() => { sdkP = null; throw new Error("Could not open Meta. An ad blocker may be stopping it. Turn it off for this page and try again."); }));
+}
+/* বোতাম চাপার সাথে সাথেই ডাকতে হয় (await-এর পরে ডাকলে ব্রাউজার popup আটকায়) */
+function metaLogin(ch, mode) {
+  const wa = ch === "whatsapp"; let info = null, stop = "";
+  const hear = (e) => { let h = ""; try { h = new URL(e.origin).hostname; } catch (x) {} if (h !== "facebook.com" && !h.endsWith(".facebook.com")) return;
+    try { const d = typeof e.data === "string" ? JSON.parse(e.data) : e.data; if (d && d.type === "WA_EMBEDDED_SIGNUP") { if (/^FINISH/.test(d.event || "")) info = d.data || {}; else if (d.data) stop = d.data.error_message || ""; } } catch (x) {} };
+  window.addEventListener("message", hear);
+  return new Promise((res, rej) => {
+    window.FB.login((r) => { const code = r && r.authResponse && r.authResponse.code;
+      if (!code) { window.removeEventListener("message", hear); return rej(new Error(stop || "Meta was closed before it finished. Nothing was connected.")); }
+      let n = 0; const t = setInterval(() => { if (info || !wa || ++n > 12) { clearInterval(t); window.removeEventListener("message", hear); res({ code, waba: info && info.waba_id, phone: info && info.phone_number_id }); } }, 250);
+    }, { config_id: META().config[ch], response_type: "code", override_default_response_type: true,
+      ...(wa ? { extras: { setup: {}, sessionInfoVersion: "3", ...(mode === "phone" ? { featureType: "whatsapp_business_app_onboarding" } : {}) } } : {}) });
+  });
+}
+async function metaCall(body) {
+  const { data, error } = await sb.functions.invoke("meta-inbox", { body });
+  if (error || (data && data.error)) { let m = (data && data.error) || ""; try { if (!m && error.context) m = (await error.context.json()).error; } catch (e) {} throw new Error(m || "Could not finish the connection. Try again."); }
+  await integrations(true); return data;
+}
+const metaConnect = (channel, mode, r) => metaCall({ action: "connect", channel, mode, ...r });
+const metaPick = (channel, page) => metaCall({ action: "pick", channel, page });
+
+/* ---------- v1.4: Billing — এককালীন কেনা CRM কখনো বন্ধ হয় না; মাসিক শুধু Care আর Social Inbox ---------- */
+const BILL = CFG.billing || null, BK = LS + "billing";
+let BILLING = null;
+async function billing(force) {
+  if (!BILL) return null; if (BILLING && !force) return BILLING;
+  if (LIVE) { const { data, error } = await sb.rpc("billing_get"); if (error) return (BILLING = noFn(error) ? { setup: true } : { no: true }); if (data.no) { const f = await sb.rpc("billing_feature", { p_code: "inbox" }); return (BILLING = { no: true, inbox: f.data !== false }); } return (BILLING = data); }
+  let b = jget(BK);
+  if (!b.state) { const off = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return d; };
+    b = { state: { plan: "inbox", paid_until: off(18).toLocaleDateString("en-CA"), package: "business", grace_days: BILL.graceDays || 7 },
+      payments: [-12, -43].map((n, i) => ({ id: uuid(), no: 2 - i, created_at: off(n).toISOString(), created_by: "u-admin", item: "inbox", months: 1, amount: BILL.prices.inbox, method: "bKash", trx: ["DEMO7K2M9X", "DEMO4P8Q1Z"][i], status: "paid", decided_at: off(n).toISOString() })) };
+    localStorage.setItem(BK, JSON.stringify(b)); }
+  b.items = BILL.prices; return (BILLING = b);
+}
+/* own | active | due (৭ দিনের কম) | grace (মেয়াদ শেষ, এখনো চলছে) | paused */
+function billState() {
+  const s = BILLING && BILLING.state; if (!s || s.plan === "own" || !s.paid_until) return { k: "own", left: null };
+  const left = Math.round((new Date(s.paid_until + "T00:00") - new Date(today() + "T00:00")) / 864e5);
+  return { left, k: left < -(s.grace_days || 0) ? "paused" : left < 0 ? "grace" : left <= 7 ? "due" : "active" };
+}
+const inboxOn = () => !BILL || !BILLING || BILLING.setup || (BILLING.no ? BILLING.inbox !== false : BILLING.state.plan === "inbox" && billState().k !== "paused");
+function needInbox() { if (!inboxOn()) throw new Error("Social Inbox is not active now. New messages are still being saved. The Admin can start it again from Billing."); }
+async function billPay(item, months, method, trx) {
+  if (!is("admin", "accounts")) throw new Error("Only the Admin or Accounts can do this");
+  trx = String(trx || "").trim().toUpperCase(); if (trx.length < 6) throw new Error("Type the Transaction ID");
+  if (LIVE) { const { error } = await sb.rpc("billing_pay", { p_item: item, p_months: months, p_method: method, p_trx: trx }); fail(error); return billing(true); }
+  const b = await billing(true); if (b.payments.some((p) => p.trx === trx && p.status !== "rejected")) throw new Error("This Transaction ID was already used");
+  const m = item === "premium" ? 1 : months;
+  b.payments.unshift({ id: uuid(), no: Math.max(0, ...b.payments.map((p) => p.no)) + 1, created_at: new Date().toISOString(), created_by: me.id, item, months: m, amount: BILL.prices[item] * m, method, trx, status: "pending" });
+  localStorage.setItem(BK, JSON.stringify(b)); log("billing", "billing", null, `${item} × ${m} — ৳${BILL.prices[item] * m} sent for checking`); return b;
+}
+async function billDecide(id, ok, key, note) {
+  if (LIVE) { const { data, error } = await sb.rpc("billing_decide", { p_id: id, p_key: key, p_ok: ok, p_note: note || null }); fail(error); if (data && data.error) throw new Error(data.error); return billing(true); }
+  const b = await billing(true), p = b.payments.find((x) => x.id === id), s = b.state; if (!p || p.status !== "pending") throw new Error("This payment is already decided");
+  if (ok && p.item === "premium") s.package = "premium";
+  else if (ok) { const now = new Date(today() + "T00:00"), end = s.paid_until ? new Date(s.paid_until + "T00:00") : now, left = Math.max(0, Math.round((end - now) / 864e5)), same = s.plan === p.item;
+    const d = same && left ? end : now, day = d.getDate(); d.setMonth(d.getMonth() + p.months); if (d.getDate() !== day) d.setDate(0);
+    if (!same && left && BILL.prices[s.plan]) d.setDate(d.getDate() + Math.floor((left * BILL.prices[s.plan]) / BILL.prices[p.item]));
+    s.plan = p.item; s.paid_until = d.toLocaleDateString("en-CA"); }
+  p.status = ok ? "paid" : "rejected"; p.decided_at = new Date().toISOString(); p.note = note || "";
+  localStorage.setItem(BK, JSON.stringify(b)); log("billing", "billing", null, (ok ? "payment confirmed: " : "payment not found: ") + p.trx); return b;
+}
+/* DEMO: মেয়াদ শেষ হলে কী হয় দেখার জন্য */
+async function billDemo(days) { if (LIVE) return; const b = await billing(true), d = new Date(); d.setDate(d.getDate() + days); b.state.plan = "inbox"; b.state.paid_until = d.toLocaleDateString("en-CA"); localStorage.setItem(BK, JSON.stringify(b)); }
+
+/* ---------- v1.4: কে কখন কোন ডিভাইসে লগইন করল ---------- */
+async function seatsNow() {
+  if (LIVE) { const { data, error } = await sb.rpc("seats_list"); if (error) return { setup: noFn(error), staff: {}, students: [] }; return { staff: data.staff || {}, students: data.students || [] }; }
+  if (!localStorage.getItem(LS + "lgseed")) {   // DEMO: নমুনা লগইন, যাতে পাতাটা খালি না দেখায়
+    const UA = ["Windows · Chrome/143", "Android · Chrome/143", "iPhone · Safari/605", "Mac OS X · Safari/605"], ids = cache.profiles.filter((p) => p.active && p.id !== "u-admin").slice(0, 7), seats = jget(SEATS);
+    ids.forEach((u, i) => { for (let d = i === 6 ? 9 : 0; d < (i === 6 ? 10 : 5); d++) { const t = new Date(); t.setDate(t.getDate() - d); if (d) t.setHours(9 + (i % 3), (i * 13 + d * 7) % 60, 0); else t.setMinutes(t.getMinutes() - 6 - i * 17); const at = t.toISOString();
+      cache.activity.push({ id: uuid(), created_at: at, created_by: u.id, action: "login", entity: "user", entity_id: u.id, detail: UA[i % 4] + " (sample)" });
+      if (!d && !seats[u.id]) seats[u.id] = { t: "sample", label: UA[i % 4], at }; } });
+    save("activity"); localStorage.setItem(SEATS, JSON.stringify(seats)); localStorage.setItem(LS + "lgseed", "1");
+  }
+  const ps = jget(PSEATS);
+  return { staff: jget(SEATS), students: Object.entries(ps).map(([id, v]) => { const s = raw("students", id) || {}; return { sid: s.sid, name: s.name, label: v.label, at: v.at }; }).filter((x) => x.sid).sort((a, b) => b.at.localeCompare(a.at)) };
+}
+async function seatKick(uid) {
+  if (!is("admin")) throw new Error("Only the Admin / CEO can do this");
+  if (LIVE) { const { error } = await sb.rpc("seat_kick", { p_uid: uid }); fail(error); return; }
+  const all = jget(SEATS); all[uid] = { t: "kicked", label: "logged out by the Admin", at: new Date().toISOString() }; localStorage.setItem(SEATS, JSON.stringify(all));
+  log("logged-out-by-admin", "user", uid, uname(uid));
+}
+
 /* DEMO: নতুন কেউ মেসেজ দিলে যা হয় — নতুন lead (Students-এ) + Inbox-এ চ্যাট, পালা করে একজন counsellor */
 const DEMO_PEOPLE = {
   whatsapp: [["Rafiq Islam", "01711-234567", "আসসালামু আলাইকুম। মালয়েশিয়াতে ব্যাচেলর করতে সব মিলিয়ে কত খরচ হবে?"], ["Sadia Akter", "01822-345678", "IELTS 6.0 আছে, UK-তে Masters-এর জন্য কী কী কাগজ লাগবে?"], ["Mahmud Hasan", "01933-456789", "September intake-এ কি এখনো আবেদন করা যাবে?"]],
@@ -966,6 +1062,7 @@ async function otpStudentReset(phone, code) {
 const newPin = () => { const r = new Uint32Array(1); crypto.getRandomValues(r); return String(r[0] % 1000000).padStart(6, "0"); };
 
 function resetDemo(empty) {
+  [BK, LS + "lgseed", SEATS].forEach((k) => localStorage.removeItem(k)); BILLING = null;
   TABLES.forEach((t) => (cache[t] = []));
   if (empty) cache.profiles = [{ id: "u-admin", name: "Admin", email: toEmail("admin"), pw: hashPw(DEMO_PW), role: "admin", department: "Management", designation: "CEO", active: true, joined: today(), created_at: new Date().toISOString() }];
   else seed();
@@ -1051,7 +1148,7 @@ async function portalBulkOff(ids) {
   return n;
 }
 CRM.S = {
-  LIVE, lookupSid, searchStudents, progressApplied, emgsInvoice, setFollowup, setFollowupOff, assetUpload, assetOpen, emgsDays, CHANNELS, integrations, integ: () => INTEG || {}, integrationSave, integrationOff, socialDemo, seatCheck, portalSeat, SEATS, PSEATS, takeKicked: () => kicked, get kicked() { return kicked; }, emailResetSend, emailResetFinish, canArrival, arrivalSet, portalBulkOff, deviceSend, deviceVerify, devicePoll, deviceCancel, deviceReset, get pendingVerify() { return pendingVerify; }, ROLES, BASE_ROLES, phoneOf, staffName, setMyProfile, setStaffCode, forward, chatClaim, chatReply, chatDelete, canChatDelete, refreshChats, setPay, payStaff, commissionStudents, otpRequest, otpStaffReset, otpStudentReset, customRoles: () => ({ ...CUSTOM }), saveRoles, BASE_DEPTS, saveDepts, is, can, visible, perm, PERM_LIST, DEF_PERMS, savePerms, perms: () => JSON.parse(JSON.stringify(PERMS)), init, initPortal, login, logout, reload, createUser, changePassword, resetPassword, portal, portalUpload, portalPassport, portalProfile, PROFILE_KEYS, setClassLink, newPin, setMyPhoto, toEmail, loginId, genPassword, mfaFactor, mfaLogin, mfaEnroll, mfaConfirm, mfaOff, dupStudent, resetDemo, catalog: () => JSON.parse(JSON.stringify(CAT)), saveCatalog, allUnis, unisOf, findUni, emgsOf, uniPrograms, emgsCheck, emgsPaid, isMalay, add, set, del, log, putFile, fileUrl,
+  LIVE, metaReady, metaSdk, metaLogin, metaConnect, metaPick, BILL, billing, bill: () => BILLING, billState, inboxOn, billPay, billDecide, billDemo, seatsNow, seatKick, lookupSid, searchStudents, progressApplied, emgsInvoice, setFollowup, setFollowupOff, assetUpload, assetOpen, emgsDays, CHANNELS, integrations, integ: () => INTEG || {}, integrationSave, integrationOff, socialDemo, seatCheck, portalSeat, SEATS, PSEATS, takeKicked: () => kicked, get kicked() { return kicked; }, emailResetSend, emailResetFinish, canArrival, arrivalSet, portalBulkOff, deviceSend, deviceVerify, devicePoll, deviceCancel, deviceReset, get pendingVerify() { return pendingVerify; }, ROLES, BASE_ROLES, phoneOf, staffName, setMyProfile, setStaffCode, forward, chatClaim, chatReply, chatDelete, canChatDelete, refreshChats, setPay, payStaff, commissionStudents, otpRequest, otpStaffReset, otpStudentReset, customRoles: () => ({ ...CUSTOM }), saveRoles, BASE_DEPTS, saveDepts, is, can, visible, perm, PERM_LIST, DEF_PERMS, savePerms, perms: () => JSON.parse(JSON.stringify(PERMS)), init, initPortal, login, logout, reload, createUser, changePassword, resetPassword, portal, portalUpload, portalPassport, portalProfile, PROFILE_KEYS, setClassLink, newPin, setMyPhoto, toEmail, loginId, genPassword, mfaFactor, mfaLogin, mfaEnroll, mfaConfirm, mfaOff, dupStudent, resetDemo, catalog: () => JSON.parse(JSON.stringify(CAT)), saveCatalog, allUnis, unisOf, findUni, emgsOf, uniPrograms, emgsCheck, emgsPaid, isMalay, add, set, del, log, putFile, fileUrl,
   get me() { return me; },
   get recovery() { return recovery; }, set recovery(v) { recovery = v; }, get authError() { return authError; },
   rows: (t) => cache[t].filter((r) => visible(t, r)),

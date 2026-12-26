@@ -107,7 +107,7 @@ CRM.views.chat = (root, [id]) => {
   if (c) markSeen(c);
   const s = c && c.student_id ? S.get("students", c.student_id) : null, mine = c && (c.claimed || []).includes(S.me.id);
   root.innerHTML = `<div class="ph"><div><span class="kicker">All chats in one place</span><h1>Inbox</h1><p>Website chat, WhatsApp, Facebook Messenger and Instagram. Each new chat is given to one counsellor at random (a returning student goes to their own counsellor). Others can see it and press <b>Join</b>. Whoever joins and convinces the student is added as a second counsellor.</p></div>${S.is("admin", "manager", "operation") ? `<a class="btn btn-line" href="#/integrations">${ic("gear")} Integrations</a>` : ""}</div>
-    ${CRM.integAlert ? CRM.integAlert() : ""}
+    ${CRM.integAlert ? CRM.integAlert() : ""}${CRM.billBar ? CRM.billBar() : ""}
     <div class="chf">${[["", "All", all.length], ["web", "Website", cnt("web")], ["whatsapp", "WhatsApp", cnt("whatsapp")], ["messenger", "Messenger", cnt("messenger")], ["instagram", "Instagram", cnt("instagram")]].map(([k, l, n]) => `<button type="button" class="chf-b ${CHF === k ? "on" : ""}" data-act="chf" data-k="${k}">${k ? CRM.chb(k) : ""}${l} <small>${n}</small></button>`).join("")}</div>
     <div class="chatwrap"><div class="card chatlist">${list.map((x) => { const v = lastV(x), un = x.last_at && (sn[x.id] || "") < x.last_at && v; return `<a href="#/chat/${x.id}" class="chat-it ${x.id === id ? "on" : ""} ${un ? "un" : ""}"><span class="chav">${av(x.name || "?", "sm")}${CRM.chb(chOf(x))}</span><span><b>${esc(x.name || "Visitor")}</b><small>${esc(String(v ? v.t : "").slice(0, 60))}</small></span><span class="chat-r"><small>${fmtDT(x.last_at)}</small>${(x.claimed || []).length ? pill((x.claimed || []).map((u) => S.uname(u).split(" ")[0]).join(", "), "green") : pill("New — not taken", "red")}</span></a>`; }).join("") || `<div class="empty">${CHF ? "No chats from this channel yet." : "No chats yet."}</div>`}</div>
     <div class="card chatbox">${c ? `<div class="chat-h"><div><b>${esc(c.name || "Visitor")}</b> ${s ? `<a class="mini" href="#/student/${s.id}">${esc(s.sid)} — open profile</a>` : ""}<br><small class="muted">${CRM.chb(chOf(c))} ${esc(S.CHANNELS[chOf(c)])}${chOf(c) === "web" && c.page ? " · " + esc(c.page) : ""} · started ${fmtDT(c.created_at)}</small></div>
@@ -124,7 +124,7 @@ CRM.views.chat = (root, [id]) => {
 let lastCount = -1, integAt = 0;
 CRM.chatPoll = async () => {
   if (!S.me || !S.can.liveChat()) return;
-  if (!S.integ().web || Date.now() - integAt > 300000) { integAt = Date.now(); S.integrations(true).catch(() => {}); }   // সংযোগ ভাঙল কি না — ৫ মিনিটে একবার
+  if (!S.integ().web || Date.now() - integAt > 300000) { integAt = Date.now(); S.integrations(true).catch(() => {}); if (S.BILL) S.billing(true).catch(() => {}); }   // সংযোগ ভাঙল কি না — ৫ মিনিটে একবার
   try { await S.refreshChats(); } catch (e) { return; }
   const n = CRM.chatUnread();
   if (lastCount >= 0 && n > lastCount) {

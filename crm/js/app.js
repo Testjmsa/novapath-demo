@@ -23,6 +23,8 @@ const NAV = [
   ["finance", "Finance", "coin", () => S.can.finance()],
   ["reports", "Reports", "chart", () => S.can.reports()],
   ["reminders", "Notifications", "bell", () => true],
+  ["logins", "Who logged in", "users", () => S.can.logs()],
+  ["billing", "Billing & upgrade", "coin", () => !!S.BILL && S.is("admin", "accounts")],
   ["settings", "Team & Settings", "gear", () => true],
   ["help", "My Guide (বাংলা)", "book", () => true],
 ];
@@ -89,7 +91,7 @@ function forgotPw() {
 function shell() {
   const me = S.me;
   app.innerHTML = `<div class="shell"><aside class="side"><div class="brand"><img src="assets/logo-white.svg" alt=""><div><b>${esc(C.orgName || "NovaPath")}</b><small>CRM</small></div></div>
-      <nav id="nav"></nav><div class="foot">${S.LIVE ? "Live · secured by role" : "Demo mode"}<br>v1.2 · Nov 2026</div></aside>
+      <nav id="nav"></nav><div class="foot">${S.LIVE ? "Live · secured by role" : "Demo mode"}<br>v1.4 · Dec 2026</div></aside>
     <div class="main">${S.LIVE ? "" : '<div class="demo-bar">DEMO MODE — sample data saved only in this browser. See SETUP-GUIDE.md to connect the real database.</div>'}
       <header class="top"><button class="burger" id="burger" aria-label="Menu">${ic("menu")}</button>
         ${S.can.students() || S.can.finance() ? `<div class="gsearch">${ic("search")}<input id="gs" placeholder="Search student by name, phone, ID…" autocomplete="off"><div class="gres" id="gres" hidden></div></div>` : ""}
@@ -120,6 +122,8 @@ const GUIDES = {
   reports: ["রিপোর্ট বেছে তারিখ/দেশ/counsellor দিয়ে ছোট করুন; Excel বা PDF নামাতে পারবেন (অনুমতি থাকলে)।"],
   progress: ["প্রতিদিন সংখ্যা দিন: কতজনকে counselling করলেন (− / + বোতাম), আর Payment, Tuition fee, Documents, Application-এ <b>+ যোগ করুন</b> চেপে Student ID দিন — নাম নিজে থেকেই আসে।", "Payment-এ <b>কিসের টাকা</b> (EMGS, IELTS, …) বেছে নিন। Application জমা দিলে ওই student-এর status নিজে থেকে “Application Submitted” হয়।", "<b>Extra tasks</b>-এ বাকি কাজ লিখুন, তারপর <b>জমা দিন</b>। আজ রাত ১২টা পর্যন্ত বদলানো যায়।"],
   reminders: ["<b>নতুন খবর</b> ট্যাবে সব notification: নতুন lead, payment, document, application, visa, EMGS, task, IELTS। লাল = এখনো দেখেননি।", "আজ যা করতে হবে: follow-up, ভিসার তারিখ, পাসপোর্টের মেয়াদ, বাকি টাকা, যাচাইয়ের অপেক্ষায় কাগজ।", "লাইনে ক্লিক করলে সংশ্লিষ্ট student খোলে।"],
+  logins: ["উপরের তালিকায় দেখুন কে এখন কোন ডিভাইসে লগইন আছেন, আর শেষ কবে লগইন করেছেন।", "কারও ফোন হারালে বা চাকরি ছাড়লে <b>Log out</b> চাপুন (Admin)। ২০ সেকেন্ডের মধ্যে ওই ডিভাইস বন্ধ হয়।", "কারও পাসওয়ার্ড এখানে বা অন্য কোথাও দেখা যায় না, Admin-ও দেখতে পারেন না।"],
+  billing: ["এককালীন কেনা CRM সবসময় চলে। মাসিক শুধু <b>Care</b> আর <b>Social Inbox</b>, চাইলে নেবেন।", "<b>Choose</b> চেপে মাস বাছুন, টাকা পাঠান, তারপর <b>Transaction ID</b> লিখুন। বিক্রেতা মিলিয়ে দেখলে চালু হয়।", "নিজে থেকে কোনো টাকা কাটে না। মেয়াদ শেষ হলে শুধু মাসিক সুবিধাটা থামে, ডেটা থেকে যায়।"],
   settings: ["<b>Team</b>: কর্মী যোগ করা, Login ID আর পাসওয়ার্ড (Admin)। <b>Role permissions</b>: কোন পদ কী পারবে (Admin, পাসওয়ার্ড দিয়ে)।", "<b>My account</b>: নিজের ছবি, পাসওয়ার্ড বদল আর 2-step login।"],
 };
 function addGuide(page, route, args) {
